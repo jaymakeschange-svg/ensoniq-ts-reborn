@@ -928,3 +928,20 @@ TEST(ts_effect_loads_verify_first_time) {
     }
 }
 
+
+// DECISION A147: the OS probes SEQEXP only on a cold start. A battery image from a stock TS, with a kept sequence,
+// powered on with the SQX-70 fitted keeps its stock sequencer memory (FREE as before) and its sequence; Erase memory
+// (a cold start) is what gives the 97 311 events, as the real kit's "reset after fitting".
+TEST(ts_stock_memory_keeps_its_size_with_sqx70) {
+    auto m = bootFresh();
+    if (!m) return;
+    const Kept k = recordAndKeep(*m);
+    auto x = loadTs(true);
+    std::string err;
+    CHECK(x->loadRamImage(k.after, err));
+    runMs(*x, kBootMs);
+    CHECK_EQ(freeEvents(*x), k.freeAfter);
+    tap(*x, Button::SeqsSongs);
+    std::printf("  FREE %d; |%s|\n", k.freeAfter, rowText(x->panel(), 0).c_str());
+    CHECK(rowText(x->panel(), 0).find("SEQUENCE-01") != std::string::npos);
+}
