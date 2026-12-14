@@ -58,9 +58,10 @@ struct Snapshot {
 class Engine {
 public:
     ~Engine();
-    // scsi: the SP-4 board with a CD drive at ID 4 (Plan 7); simm8: 8 MB of sample RAM (T4); model: TS-10 or TS-12 (T31).
+    // scsi: the SP-4 board with a CD drive at ID 4 (Plan 7); simm8: 8 MB of sample RAM (T4); model: TS-10 or TS-12
+    // (T31); sqx70: the SQX-70 sequence expander (T13).
     static std::unique_ptr<Engine> create(const ts::RomSet&, std::string& err, bool scsi = false, bool simm8 = false,
-                                          ts::Model model = ts::Model::Ts10);
+                                          ts::Model model = ts::Model::Ts10, bool sqx70 = false);
     ts::Model model() const { return m_->model(); }
     // Message thread, audio stopped:
     void prepare(double outRate, int maxBlock);  // allocates the resampler and buffers
@@ -122,9 +123,10 @@ public:
     // when ok is false, and is freed by the caller. The engine's destructor frees what is left in a slot.
     // Audio thread:
     void midi(int offset, const uint8_t* data, int size);  // before render, offsets in this block (A101)
-    // DECISION A101: MIDI-in bytes held until DUART A's wire has room: 512 KB, more than the largest TS
-    // sysex message seen (a 297 543-byte demo sequence dump).
-    static constexpr size_t kMidiHeld = size_t{1} << 19;
+    // DECISION A101: MIDI-in bytes held until DUART A's wire has room. DECISION A147: 1 MB, more than the largest TS
+    // sysex message: an all-sequence dump of a full SQX-70 sequencer, 98 304 events of 4 bytes sent as nybbles,
+    // 786 432 bytes (a stock one is 262 144; the largest seen, a demo sequence dump, 297 543).
+    static constexpr size_t kMidiHeld = size_t{1} << 20;
     // MIDI-in bytes not yet read by the OS: held here (A101) or on DUART A's wire queue (A1).
     size_t midiWaiting() const { return midiHeld_.size() + m_->duart().rxQueued(ts::kMidiChannel); }
     // Any frames >= 0, in pieces of maxBlock.

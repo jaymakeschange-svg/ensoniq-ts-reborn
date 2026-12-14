@@ -320,10 +320,123 @@ std::vector<uint8_t> encodeHfe(const Disk& d, const std::vector<uint8_t>& header
     return out;
 }
 
+// DECISION T36: the layout the TS OS gives an HD disk, from its own disks (TSD-1002, TSD-1004 and TSD-1005, the
+// first and last of them HD) and Giebler's "Ensoniq Floppy Diskette Formats": block 1 the Device ID block (a
+// 40-byte pattern repeated, the label at 31-37 after FF, "ID"), block 2 the OS block (free blocks BE32, 02 at byte
+// 9, "OS" at 28), blocks 3-4 the main directory with "sub direct 1" and "sub direct 2" in entries 1 and 2, blocks
+// 5-23 the FAT (170 three-byte entries a block, "FB" at its end; blocks 0-27 marked 1), the two sub-directories at
+// 24-25 and 26-27 ("DR" at the end of a directory's second block), files from block 28. A 26-byte entry: byte 0
+// type-dependent, 1 the type, 2-12 the name, 14 blocks, 16 contiguous blocks, 18 the first block (BE32), 22 the
+// file's number among its type, 23 the byte count (BE24).
+constexpr size_t kEftHeader = 512, kEntry = 26, kDirEntries = 39;
+constexpr int kHdBlocks = 3200, kFatBlock = 5, kSubDir[2] = {24, 26}, kFirstData = 28;
+
+uint16_t be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }
+void putBe(uint8_t* p, uint32_t v, int bytes) {
+    for (int i = bytes - 1; i >= 0; --i, v >>= 8) p[i] = uint8_t(v);
+}
+void dirEntry(uint8_t* e, uint8_t info, uint8_t type, const uint8_t* name, size_t nameLen, uint32_t blocks,
+              uint32_t first, uint8_t number, uint32_t bytes) {
+    e[0] = info;
+    e[1] = type;
+    std::memcpy(e + 2, name, nameLen);
+    putBe(e + 14, blocks, 2);
+    putBe(e + 16, blocks, 2);
+    putBe(e + 18, first, 4);
+    e[22] = number;
+    putBe(e + 23, bytes, 3);
+}
+void setFat(Disk& d, int block, uint32_t v) {
+    putBe(d.block(kFatBlock + block / 170) + (block % 170) * 3, v, 3);
+}
+
 }  // namespace
+
+bool isEft(const std::vector<uint8_t>& f) {
+    // The EFT header's 0x32-0x3F (the files of issue #14, from Giebler's EDM and TS2SMF): the type, the type-dependent
+    // byte, blocks, contiguous blocks, the first block (BE16), the number, a zero, the byte count (BE32).
+    return f.size() >= 2 * kEftHeader && f[0] == 0x0D && f[1] == 0x0A && f[0x2F] == 0x0D && f[0x30] == 0x0A &&
+           f[0x31] == kEof && f[0x32] != 0 && f.size() == kEftHeader * (1 + size_t(be16(&f[0x34])));
+}
+
+bool eftDisk(const std::vector<std::vector<uint8_t>>& files, DecodedImage& out, std::string& err) {
+    out = DecodedImage();
+    if (files.empty() || files.size() > 2 * kDirEntries) {
+        err = "a TS disk holds 1 to 78 files (39 in each of its two sub-directories)";
+        return false;
+    }
+    size_t need = 0;
+    for (size_t i = 0; i < files.size(); ++i) {
+        if (!isEft(files[i])) {
+            err = "file " + std::to_string(i + 1) + " is not a Giebler single-file image (.EFT)";
+            return false;
+        }
+        need += be16(&files[i][0x34]);
+    }
+    if (need > size_t(kHdBlocks - kFirstData)) {
+        err = "the files need " + std::to_string(need) + " blocks; an HD disk holds 3172";
+        return false;
+    }
+    auto d = Disk::formatted(Density::High);
+    // The label: the first file's name, leading spaces cut, 7 characters (A131 records a disk by its label).
+    uint8_t id[40] = {0x00, 0x80, 0x01, 0x00, 0x00, 0x14, 0x00, 0x02, 0x00, 0x50, 0x00, 0x00, 0x02, 0x00,
+                      0x00, 0x00, 0x0C, 0x80, 0x1E, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF};
+    std::memset(id + 31, ' ', 7);
+    id[38] = 'I';
+    id[39] = 'D';
+    const uint8_t* name = &files[0][0x12];
+    size_t lead = 0;
+    while (lead < 11 && name[lead] == ' ') ++lead;
+    for (size_t i = 0; i < 7 && lead + i < 11; ++i) id[31 + i] = name[lead + i];
+    for (size_t at = 0; at + sizeof id <= Disk::kSectorBytes; at += sizeof id)
+        std::memcpy(d->block(1) + at, id, sizeof id);
+    std::vector<uint8_t> dir(2 * Disk::kSectorBytes, 0);
+    const uint8_t sub[][12] = {{'s', 'u', 'b', ' ', 'd', 'i', 'r', 'e', 'c', 't', ' ', '1'},
+                               {'s', 'u', 'b', ' ', 'd', 'i', 'r', 'e', 'c', 't', ' ', '2'}};
+    for (int s = 0; s < 2; ++s)
+        dirEntry(&dir[(1 + size_t(s)) * kEntry], 0, 2, sub[s], 12, 2, uint32_t(kSubDir[s]), 0, 0);
+    dir[dir.size() - 2] = 'D';
+    dir[dir.size() - 1] = 'R';
+    std::memcpy(d->block(3), dir.data(), Disk::kSectorBytes);
+    std::memcpy(d->block(4), dir.data() + Disk::kSectorBytes, Disk::kSectorBytes);
+    for (int b = kFatBlock; b < kSubDir[0]; ++b) {
+        d->block(b)[Disk::kSectorBytes - 2] = 'F';
+        d->block(b)[Disk::kSectorBytes - 1] = 'B';
+    }
+    for (int b = 0; b < kFirstData; ++b) setFat(*d, b, 1);
+    std::vector<uint8_t> subs[2] = {std::vector<uint8_t>(dir.size(), 0), std::vector<uint8_t>(dir.size(), 0)};
+    uint8_t numbers[256] = {};  // the next file number of each type
+    int next = kFirstData;
+    for (size_t i = 0; i < files.size(); ++i) {
+        const auto& f = files[i];
+        const int blocks = be16(&f[0x34]);
+        // The Disk keeps its blocks in block order, so the file's blocks go in with one copy.
+        std::copy(f.begin() + std::ptrdiff_t(kEftHeader), f.end(), d->block(next));
+        for (int b = 0; b < blocks; ++b) setFat(*d, next + b, b == blocks - 1 ? 1u : uint32_t(next + b + 1));
+        const uint8_t type = f[0x32];
+        const uint32_t bytes = uint32_t(f[0x3D]) << 16 | uint32_t(f[0x3E]) << 8 | f[0x3F];
+        dirEntry(&subs[i / kDirEntries][(i % kDirEntries) * kEntry], f[0x33], type, &f[0x12], 11, uint32_t(blocks),
+                 uint32_t(next), numbers[type]++, bytes);
+        next += blocks;
+    }
+    for (int s = 0; s < 2; ++s) {
+        subs[s][dir.size() - 2] = 'D';
+        subs[s][dir.size() - 1] = 'R';
+        std::copy(subs[s].begin(), subs[s].end(), d->block(kSubDir[s]));
+    }
+    uint8_t* os = d->block(2);
+    putBe(os, uint32_t(kHdBlocks - next), 4);
+    os[9] = 0x02;
+    os[28] = 'O';
+    os[29] = 'S';
+    out.disk = std::move(d);
+    out.format = ImageFormat::Eft;
+    return true;
+}
 
 bool decodeImage(const std::vector<uint8_t>& file, DecodedImage& out, std::string& err) {
     out = DecodedImage();
+    if (isEft(file)) return eftDisk({file}, out, err);
     if (file.size() == kDdBytes || file.size() == kHdBytes) {
         out.disk = Disk::formatted(file.size() == kHdBytes ? Density::High : Density::Double);
         std::copy(file.begin(), file.end(), out.disk->block(0));
@@ -344,11 +457,12 @@ bool decodeImage(const std::vector<uint8_t>& file, DecodedImage& out, std::strin
         err = "HFE v3 files are not read: convert it to HFE v1 with the HxC software";
         return false;
     }
-    err = "not a disk image: expected 819200 or 1638400 bytes, a .gkh, Giebler or .hfe file";
+    err = "not a disk image: expected 819200 or 1638400 bytes, a .gkh, Giebler, .hfe or .eft file";
     return false;
 }
 
 std::vector<uint8_t> encodeImage(const Disk& d, ImageFormat f, const std::vector<uint8_t>& header) {
+    if (f == ImageFormat::Eft) return {};  // DECISION T36: an EFT is one file, not a disk
     if (f == ImageFormat::Hfe) return encodeHfe(d, header);
     if (d.cylinders() != Disk::kCylinders) return {};  // DECISION T30: Raw, GKH and Giebler hold 80 cylinders
     const int spt = d.sectorsPerTrack();

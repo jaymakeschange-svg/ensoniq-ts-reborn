@@ -1711,6 +1711,31 @@ void diskDrive(const juce::File& dir) {
     step();
     CHECK(d.slotText() == "disk.img" && p.engine()->snapshot().diskIn);
 
+    // DECISION A146: an .EFT goes in as a new disk with no file: Save refuses, Save As would ask; two make one disk.
+    // The disk itself is ens_tests' (T36).
+    const auto eft = [&](const char* name) {
+        std::vector<uint8_t> f(1024, 0);
+        f[0] = f[0x2F] = 0x0D;
+        f[1] = f[0x30] = 0x0A;
+        f[0x31] = 0x1A;
+        f[0x32] = 0x29;  // 1-SEQ/SONG, one block
+        f[0x35] = f[0x37] = 1;
+        const auto file = dir.getChildFile(name);
+        CHECK(file.replaceWithData(f.data(), f.size()));
+        return file;
+    };
+    const auto eftOne = eft("ONE.EFT"), eftTwo = eft("TWO.EFT");
+    CHECK(d.open(eftOne, err));
+    step();
+    CHECK(d.slotText() == "ONE.EFT (new disk)" && !d.canSave() && !d.save(err) && p.engine()->snapshot().diskIn);
+    CHECK(d.open(juce::Array<juce::File>{eftOne, eftTwo}, err));
+    step();
+    CHECK(d.slotText() == "ONE.EFT (new disk)");
+    CHECK(!d.open(juce::Array<juce::File>{eftOne, img}, err) && err.contains("file 2"));
+    CHECK(d.open(img, err));
+    step();
+    CHECK(d.slotText() == "disk.img");
+
     // The controller writes: "(modified)"; Save writes the file through <file>.tmp and clears it.
     CHECK(writeSector(p) == 0x80);
     step();

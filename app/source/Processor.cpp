@@ -328,8 +328,9 @@ bool TsProcessor::restart(Ram ram, bool fromState, bool clean) {
     }
     std::string e;
     // DECISION A128: every machine has the SP-4 SCSI board with the CD drive at ID 4. DECISION A135: and the 4M x 8
-    // SIMM pair, 8 MB of sample RAM (BankSets S8 and S9).
-    auto fresh = ens::app::Engine::create(roms_, e, true, true, model_);  // DECISION A137
+    // SIMM pair, 8 MB of sample RAM (BankSets S8 and S9). DECISION A147: and the SQX-70, 97 311 sequencer events
+    // from a cold start; a memory that has booted keeps the size it had.
+    auto fresh = ens::app::Engine::create(roms_, e, true, true, model_, true);  // DECISION A137
     if (fresh) fresh->setMidiOut(&TsProcessor::addMidiOut, this);
     // DECISION A124: the VST3 answers the power-on auto-load question; the Standalone asks, as the TS does.
     // DECISION A138: unless it restores its sampled sounds: the engine then answers *YES* for the stand-ins (A130).
