@@ -111,7 +111,7 @@ void Esp::setInstr(int i, uint64_t w48) {
     if (i >= 0 && i < kProgramSize) instr_[i] = w48 & 0xFFFFFFFFFFFFull;
 }
 
-// ---- serial ports (plain latches until Task 9 adds serial control) --------------------
+// ---- serial ports (plain latches; the serial control register is stored only, E29) -----
 
 void Esp::setSerialIn(int port, int16_t l, int16_t r) {
     if (port < 0 || port > 3) return;

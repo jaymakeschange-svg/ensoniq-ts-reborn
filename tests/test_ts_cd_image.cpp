@@ -1,5 +1,7 @@
 // CD image layouts (ts/cd_image.h) and the tools-side reader (cd_file.h). The user-CD test needs ENS_DISK_DIR.
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "cd_file.h"
@@ -43,6 +45,26 @@ TEST(cd_iso_count) {
     CHECK(sectorCount(l, 263069696ull, n, err));
     CHECK_EQ(n, 128452u);
     CHECK(!sectorCount(l, 2049ull, n, err));
+}
+
+// A path is opened as the command line gives it (the system's narrow encoding, as files.cpp opens a disk image), not
+// as UTF-8: a name with a byte that is not UTF-8 (0xE9, "é" in Windows-1252) still opens.
+TEST(cd_file_opens_narrow_path) {
+    const std::string dir = std::filesystem::temp_directory_path().string() + "/ens_cd_narrow";
+    std::filesystem::create_directories(dir);
+    const std::string path = dir + "/cd\xE9.iso";
+    {
+        std::ofstream f(path, std::ios::binary);
+        f << std::string(4 * 2048, '\0');
+    }
+    {
+        CdFile cd;
+        std::string err;
+        CHECK(cd.open(path, err));
+        CHECK_EQ(cd.sectors(), 4u);
+    }
+    std::remove(path.c_str());
+    std::filesystem::remove(dir);
 }
 
 TEST(cd_bin_count) {

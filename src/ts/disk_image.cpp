@@ -134,8 +134,14 @@ bool decodeSide(const Cells& c, int cyl, int head, Disk& d, bool& any, std::stri
         for (size_t k = 0; k < want; ++k) buf[4 + k] = c.byte(j + 16 * (1 + k));
         const uint16_t got = uint16_t(buf[4 + want - 2] << 8 | buf[4 + want - 1]);
         const bool ok = crc16(buf, 4 + want - 2) == got;
+        // DECISION T30: a bad CRC in an ID field refuses the file, as one in a data field does.
+        if (mark == 0xFE && !ok) {
+            err = "damaged HFE file: a bad sector id at cylinder " + std::to_string(cyl) + ", head " +
+                  std::to_string(head);
+            return false;
+        }
         if (mark == 0xFE) {
-            haveId = ok;
+            haveId = true;
             std::memcpy(id, buf + 4, 4);
         } else if (haveId) {
             haveId = false;
@@ -280,7 +286,10 @@ std::vector<uint8_t> encodeSide(const Disk& d, int cyl, int head, size_t trackBy
 std::vector<uint8_t> encodeHfe(const Disk& d, const std::vector<uint8_t>& header) {
     const bool hd = d.density() == Density::High;
     const int cyls = d.cylinders();
-    std::vector<uint8_t> out(2 * kHfeBlock, 0xFF);
+    // DECISION T30: the track list (4 bytes a track) from block 1 takes the blocks it needs (two past 128 cylinders);
+    // the track data follows it.
+    const size_t listBlocks = (4 * size_t(cyls) + kHfeBlock - 1) / kHfeBlock;
+    std::vector<uint8_t> out((1 + listBlocks) * kHfeBlock, 0xFF);
     if (header.size() == kHfeBlock && std::memcmp(header.data(), kHfeMagic, 8) == 0) {
         std::copy(header.begin(), header.end(), out.begin());
     } else {
@@ -303,7 +312,7 @@ std::vector<uint8_t> encodeHfe(const Disk& d, const std::vector<uint8_t>& header
     const size_t blocks = (sideCells + 255) / 256;  // 512-byte blocks a track
     out.reserve(out.size() + size_t(cyls) * blocks * kHfeBlock);
     for (int t = 0; t < cyls; ++t) {
-        const size_t at = 2 + size_t(t) * blocks;
+        const size_t at = 1 + listBlocks + size_t(t) * blocks;
         const size_t e = kHfeBlock + 4 * size_t(t);
         out[e] = uint8_t(at);
         out[e + 1] = uint8_t(at >> 8);

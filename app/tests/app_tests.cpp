@@ -814,6 +814,58 @@ void stateThreads(const juce::File& dir) {
     }
 }
 
+// load_while_playing: a host adding the plugin to a playing project (the user's report from FL Studio). The audio
+// thread runs blocks as JUCE's wrappers call them (under the callback lock, skipped while suspended, at a host's pace)
+// in sizes from 0 to 8192 frames against a prepared 480; a host thread loads a project state (its RAM restarts the
+// machine) and saves one, again and again; meanwhile the message thread ticks the timer and paints the open editor.
+void loadWhilePlaying(const juce::File& dir, const juce::MemoryBlock& s) {
+    if (s.isEmpty() || !realRoms(dir)) return;
+    TsProcessor p;
+    if (!p.engine()) return;
+    p.prepareToPlay(48000, 480);
+    std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
+    std::atomic<bool> stop{false};
+    std::atomic<int> loads{0};
+    std::thread audio([&] {
+        juce::AudioBuffer<float> big(4, 8192);
+        juce::MidiBuffer midi;
+        const int sizes[] = {480, 4096, 1, 0, 1000, 8192, 37, 480, 2048};
+        for (int k = 0; !stop; ++k) {
+            const int n = sizes[k % 9];
+            juce::AudioBuffer<float> buf(big.getArrayOfWritePointers(), 4, n);
+            buf.clear();
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60 + k % 12, 0.8f), std::max(0, n - 1));
+            {
+                const juce::ScopedLock lock(p.getCallbackLock());
+                if (!p.isSuspended()) p.processBlock(buf, midi);
+            }
+            midi.clear();
+            juce::Thread::sleep(4);
+        }
+    });
+    std::thread host([&] {
+        while (!stop) {
+            p.setStateInformation(s.getData(), static_cast<int>(s.getSize()));
+            ++loads;
+            juce::Thread::sleep(1 + loads % 23);
+            juce::MemoryBlock out;
+            p.getStateInformation(out);
+        }
+    });
+    const auto end = juce::Time::getMillisecondCounter() + 5000;
+    for (int i = 0; juce::Time::getMillisecondCounter() < end; ++i) {
+        p.tick();
+        juce::Timer::callPendingTimersSynchronously();
+        if (i % 4 == 0) ed->createComponentSnapshot(ed->getLocalBounds(), true, 0.25f);
+        juce::Thread::sleep(1);
+    }
+    stop = true;
+    host.join();
+    audio.join();
+    std::printf("  load while playing: %d state loads\n", loads.load());
+    CHECK(p.engine() != nullptr && loads > 10);
+}
+
 // standalone_state_has_no_ram (A117, as KS-32 A23): the memory file is the Standalone's only memory.
 // Both start from a memory file, so each has a start image; only the Project state carries it.
 void standaloneNoRam(const juce::File& dir) {
@@ -1728,6 +1780,10 @@ void diskDrive(const juce::File& dir) {
     CHECK(d.open(eftOne, err));
     step();
     CHECK(d.slotText() == "ONE.EFT (new disk)" && !d.canSave() && !d.save(err) && p.engine()->snapshot().diskIn);
+    // Save As never writes an image over an .eft (or any file named .eft), and the disk stays without a file.
+    CHECK(!d.saveAs(eftOne, err) && err.contains(".eft") && eftOne.getSize() == 1024);
+    CHECK(!d.saveAs(dir.getChildFile("NEW.eft"), err) && !dir.getChildFile("NEW.eft").exists());
+    CHECK(d.slotText() == "ONE.EFT (new disk)");
     CHECK(d.open(juce::Array<juce::File>{eftOne, eftTwo}, err));
     step();
     CHECK(d.slotText() == "ONE.EFT (new disk)");
@@ -3085,6 +3141,7 @@ int main() {
     modelFileModeMemoryPerModel(dir.getChildFile("model-file-mode"));
     projectLeavesSharedFile(dir.getChildFile("shared"));
     stateThreads(dir.getChildFile("threads"));
+    loadWhilePlaying(dir.getChildFile("load-while-playing"), a);
     standaloneNoRam(dir.getChildFile("standalone"));
     soundFollowsPanel(dir.getChildFile("follow"));
     follow(dir.getChildFile("follow2"));

@@ -215,6 +215,11 @@ bool DiskDrive::saveAs(const juce::File& f, juce::String& err, Done done) {
         err = "The file cannot be written: " + f.getFullPathName();
         return false;
     }
+    // DECISION A146: never over an .eft (a single TS file, not a disk), nor as one: a disk image needs another name.
+    if (f.hasFileExtension("eft")) {
+        err = "A .eft file holds one TS file, not a disk: save the disk as .img, .gkh, .ede/.eda/.edt or .hfe.";
+        return false;
+    }
     const auto format = ens::ts::formatForName(f.getFileName().toStdString());
     return startSave({f, format, format == format_ ? header_ : std::vector<uint8_t>(), 0, std::move(done)}, err);
 }

@@ -164,6 +164,7 @@ private:
         uint8_t status = 0, d[2] = {0, 0};
         int n = 0;
         bool sysex = false;
+        bool open = false;  // inside a message: after its status byte (or F0), before its last byte
         bool feed(uint8_t b);
     };
     void track(const MidiParse& p, bool fromIn);  // a complete message: program, bank, notes
@@ -219,7 +220,7 @@ private:
     char actText_[ts::kPanelRows][ts::kPanelCols] = {};
     uint64_t activeAt_ = 0;
     int requested_ = -1, current_ = -1;
-    bool dirty_ = false, sending_ = false;
+    bool dirty_ = false, sending_ = false, bootSelect_ = false;
     uint32_t programSeq_ = 0;
     uint8_t channel_ = 0;  // the channel last seen in a program change
     bool bankSeen_ = false;

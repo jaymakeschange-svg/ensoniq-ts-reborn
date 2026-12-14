@@ -560,6 +560,7 @@ void TsProcessor::tick() {
     // another thread starts a new restore that the snapshot would then finish early.
     if (restoreRan_) {
         const std::lock_guard<std::mutex> lock(stateMu_);
+        if (!engine_) return;  // a host's state load may have stopped the machine (A137) while this waited
         const auto s = engine_->snapshot();
         if (restoreRan_ && s.frames > 0 && !s.restoring) finishRestore(s.restoreClean);
     }
@@ -593,7 +594,7 @@ void TsProcessor::tick() {
 }
 
 void TsProcessor::prepareToPlay(double sampleRate, int maximumExpectedSamplesPerBlock) {
-    rate_ = sampleRate;
+    rate_ = sampleRate > 0 ? sampleRate : 0;  // no rate (0 or NaN from a host): unprepared, silent (Engine::prepare)
     block_ = std::max(1, maximumExpectedSamplesPerBlock);
     auxL_.assign(static_cast<size_t>(block_), 0.0f);  // DECISION A109: Aux when its bus is off
     auxR_.assign(static_cast<size_t>(block_), 0.0f);
@@ -696,7 +697,7 @@ void TsProcessor::feedSysex(int frames) {
 }
 
 // DECISION A133: the firmware's MIDI out goes to the host (the VST3's track, the Standalone's MIDI output) as whole
-// messages at the block's start: the engine drains it once a block (A2), so finer timing is not known.
+// messages at the block's start: the engine hands over what completed during the block (A2), without its timing.
 // DECISION A145: a message the MidiBuffer cannot hold waits in longOut_ for the Standalone to send it. The wire sends
 // one in 21 s or more, so the 30 Hz taker never finds two; in a plugin format, nothing takes it.
 void TsProcessor::addMidiOut(void* self, const uint8_t* data, int size) {

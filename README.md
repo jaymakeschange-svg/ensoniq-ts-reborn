@@ -4,6 +4,8 @@
 
 This emulator was created by Anthony C. Bartman (@rommix0) with the assistance of Claude Opus 5.5. If you find any issues, please leave an issue or do a pull request.
 
+**Demo video:** [TS Reborn on YouTube](https://youtu.be/DwLcWf7qbm8).
+
 An emulator of the Ensoniq TS-10 (1993), the Performance/Composition Synthesizer. The TS-12 runs as a second model (a 76-key keyboard with channel pressure, its own OS v3.10). It runs the instrument's own operating system, OS v3.10, from your ROM files on an emulated machine: a 68000-class CPU, the ES5506 OTTO wave chip, the ES5510 ESP effects chip and the 68681 DUART. Every screen, sound and effect comes from the original firmware, unmodified, played from a MIDI keyboard in a Standalone app or a VST3 instrument named "TS Reborn". It follows the method of [KS-32 Reborn](https://github.com/rommix0/ensoniq-ks32-reborn).
 
 **Status:** version 1.1.1 (see [CHANGELOG.md](CHANGELOG.md)). The TS-10 and TS-12 machines run the unmodified OS v3.10 in a Standalone app and a VST3 instrument, "TS Reborn", with the front panel drawn and playable (Windows x64, Linux x64 and macOS, where it is an Audio Unit too; the Windows Standalone plays through ASIO drivers as well; see [docs/tsapp.md](docs/tsapp.md), named `APP-GUIDE.md` in a release folder).

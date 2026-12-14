@@ -30,11 +30,9 @@ Resampler::Resampler(double inRate, double outRate, int channels)
       half_(kBaseHalf),
       taps_(0),
       step_(inRate / outRate),
-      latency_(0.0),
       base_(0) {
     if (inRate > outRate) half_ = static_cast<int>(std::ceil(kBaseHalf * inRate / outRate));
     taps_ = 2 * half_;
-    latency_ = static_cast<double>(half_) * outRate / inRate;
 
     // Cutoff in cycles per input sample.
     const double fc = 0.92 * std::min(inRate, outRate) / 2.0 / inRate;

@@ -9,10 +9,11 @@ namespace ens::app {
 std::string ensoniqLabel(const uint8_t* id) {
     if (id[38] != 'I' || id[39] != 'D') return "";
     std::string s(reinterpret_cast<const char*>(id + 31), 7);
-    const auto keep = s.find_last_not_of(std::string(" \0", 2));
+    const std::string pad(" \0", 2);  // spaces or NULs, at either end
+    const auto keep = s.find_last_not_of(pad);
     if (keep == std::string::npos) return "";
     s.erase(keep + 1);
-    return s.substr(s.find_first_not_of(' '));
+    return s.substr(s.find_first_not_of(pad));
 }
 
 // A floppy is known by its kind and label. An unnamed one (no ID block) is the last medium recorded when that is an

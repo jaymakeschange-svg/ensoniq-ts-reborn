@@ -44,7 +44,9 @@ public:
     bool canSave() const;  // a disk from a file that can be written
     // The engine's writes count differs from the one at the last open, new or save (A119).
     bool modified() const;
-    // The file name, plus " (modified)"; "Untitled (blank)" for a new disk; empty with no disk.
+    // The file name, plus " (modified)"; "Untitled (blank)" for a new disk, "<name>.EFT (new disk)" for one of
+    // .EFT files
+    // (A146); empty with no disk.
     juce::String slotText() const;
 
     // TsProcessor::tick: frees the disk a swap took out and writes a save whose copy has come. DECISION A129, A138: in
