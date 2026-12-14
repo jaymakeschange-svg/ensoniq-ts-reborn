@@ -993,16 +993,14 @@ void PanelEditor::driveMenu(juce::Component* target) { proc_.drive().showMenu(ta
 
 // DECISION A119: a file dropped anywhere on the panel goes in the drive (asking first, A120).
 // DECISION A128: an .iso or .cue (any case) goes in the CD drive instead; DECISION A136: a .syx into MIDI in.
-// DECISION A146: several files, all .EFT, go in the drive as one disk.
+// DECISION A146: several files go in the drive as one disk of .EFT files; one that is not an .EFT is named in the error.
 void PanelEditor::filesDropped(const juce::StringArray& files, int, int) {
     if (files.size() > 1) {
-        juce::Array<juce::File> efts;
-        for (const auto& name : files)
-            if (juce::File(name).hasFileExtension("eft")) efts.add(juce::File(name));
-        if (efts.size() == files.size()) proc_.drive().openAsked(efts);
+        juce::Array<juce::File> all;
+        for (const auto& name : files) all.add(juce::File(name));
+        proc_.drive().openAsked(all);
         return;
     }
-    if (files.size() != 1) return;
     const juce::File f(files[0]);
     if (f.hasFileExtension("iso;cue")) {
         proc_.cdDrive().insertAsked(f);
