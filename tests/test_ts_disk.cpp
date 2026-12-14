@@ -313,6 +313,37 @@ TEST(image_hfe_roundtrip) {
     CHECK(back.disk && back.disk->sector(0, 0, 9)[511] == 0xE5);
 }
 
+// DECISION T30: the track list (4 bytes a track from block 1) takes as many blocks as it needs, and the track data
+// follows it: a 255-cylinder disk's list runs into block 2, and its track 0 holds the same cells as an 80-cylinder one.
+TEST(image_hfe_track_list_clear_of_tracks) {
+    std::vector<uint8_t> files[2];
+    for (int k = 0; k < 2; ++k) {
+        auto d = Disk::formatted(Density::High, k == 0 ? 80 : 255);
+        for (int n = 0; n < 2 * d->sectorsPerTrack(); ++n)  // cylinder 0, both heads
+            for (int i = 0; i < Disk::kSectorBytes; ++i) d->block(n)[i] = uint8_t(n * 7 + i);
+        files[k] = encodeImage(*d, ImageFormat::Hfe, {});
+    }
+    const auto track0 = [](const std::vector<uint8_t>& f) { return size_t(f[512] | f[513] << 8) * 512; };
+    const size_t trackBytes = (2 * 12500 + 255) / 256 * 512;  // both sides of an HD track
+    CHECK(track0(files[1]) >= 512 + 4 * 255);
+    CHECK(track0(files[1]) + trackBytes <= files[1].size());
+    CHECK(std::memcmp(&files[1][track0(files[1])], &files[0][track0(files[0])], trackBytes) == 0);
+}
+
+// DECISION T30: a bad ID field CRC refuses the file, as a bad data CRC does (not a sector left as zeros).
+TEST(image_hfe_bad_id_crc_refused) {
+    auto d = Disk::formatted(Density::Double);
+    std::memset(d->block(0), 0x55, Disk::kSectorBytes);
+    auto f = encodeImage(*d, ImageFormat::Hfe, {});
+    const size_t t0 = size_t(f[512] | f[513] << 8) * 512;
+    const size_t cell = 2 * 167;  // side 0, data byte 167: inside sector 0's ID field (C H R N)
+    f[t0 + (cell / 256) * 512 + cell % 256] ^= 0x02;
+    DecodedImage out;
+    std::string err;
+    CHECK(!decodeImage(f, out, err));
+    CHECK(err.find("cylinder 0, head 0") != std::string::npos);
+}
+
 // DECISION T30: only HFE v1 with MFM is read; others are named in the error.
 TEST(image_hfe_refuses_other_kinds) {
     auto file = encodeImage(*Disk::formatted(Density::Double), ImageFormat::Hfe, {});
