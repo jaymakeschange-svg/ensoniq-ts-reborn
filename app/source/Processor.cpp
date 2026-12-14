@@ -696,7 +696,7 @@ void TsProcessor::feedSysex(int frames) {
 }
 
 // DECISION A133: the firmware's MIDI out goes to the host (the VST3's track, the Standalone's MIDI output) as whole
-// messages at the block's start: the engine drains it once a block (A2), so finer timing is not known.
+// messages at the block's start: the engine hands over what completed during the block (A2), without its timing.
 // DECISION A145: a message the MidiBuffer cannot hold waits in longOut_ for the Standalone to send it. The wire sends
 // one in 21 s or more, so the 30 Hz taker never finds two; in a plugin format, nothing takes it.
 void TsProcessor::addMidiOut(void* self, const uint8_t* data, int size) {

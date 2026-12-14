@@ -329,6 +329,33 @@ TEST(engine_panel_pick_is_not_undone) {
 
 // programSeq counts tracked changes (panel, MIDI in), not the engine's own sends nor the OS answering C0 05
 // with B0 00 00 20 00 C0 05 on MIDI out; adoptProgram never sends.
+// DECISION A105: a program the host asks for while a sysex crosses MIDI in waits for the sysex's end (and room on the
+// wire), so it never cuts into it, and goes out then. The sysex: 3000 bytes under the non-commercial id 7D.
+TEST(engine_select_waits_for_sysex_end) {
+    auto e = bootedEngine();
+    if (!e) return;
+    renderMs(*e, 200);
+    const uint32_t sent = e->snapshot().programsSent;
+    std::vector<uint8_t> sx(3000, 0x00);
+    sx[0] = 0xF0;
+    sx[1] = 0x7D;
+    sx.back() = 0xF7;
+    e->midi(0, sx.data(), static_cast<int>(sx.size()));
+    renderMs(*e, 10);  // 1024 bytes on the wire, the rest held
+    e->setProgram(5);
+    renderMs(*e, 100);
+    CHECK_EQ(e->snapshot().programsSent, sent);  // waits: the sysex is still on its way
+    renderMs(*e, 1500);                          // 3000 bytes at 3125 a second
+    CHECK_EQ(e->snapshot().programsSent, sent + 1);
+    CHECK_EQ(e->snapshot().program, 5);
+    // A sysex that never ends (no F7) holds it only while its bytes are on their way.
+    e->midi(0, sx.data(), 100);
+    renderMs(*e, 10);
+    e->setProgram(6);
+    renderMs(*e, 300);
+    CHECK_EQ(e->snapshot().programsSent, sent + 2);
+}
+
 TEST(engine_program_seq_and_adopt) {
     auto e = bootedEngine();
     if (!e) return;
@@ -533,6 +560,34 @@ TEST(engine_midi_out_whole_messages) {
         reply |= m.size() >= 6 && m[0] == 0xF0 && m[1] == 0x7E && m[3] == 0x06 && m[4] == 0x02 && m.back() == 0xF7;
     }
     CHECK(reply);
+    e->setMidiOut(nullptr, nullptr);
+}
+
+// DECISION A2: MIDI out is drained as the machine runs, not once a block, so a host block longer than the DUART's
+// 256 characters of line (82 ms at 31 250 baud) loses none of a long reply: an Internal Program Bank Dump Request
+// (TS MIDI spec 3.1.8: F0 0F 07 00 <device 0> 00, the family code as the Identity Reply gives it, command 07 as two
+// nybbles, F7), answered inside one 2 s block. The reply runs longer than 2 s, so its bytes are counted, not messages.
+TEST(engine_midi_out_long_block_loses_nothing) {
+    auto e = bootedEngine();
+    if (!e) return;
+    for (int i = 0; i < 3; ++i) press(*e, ts::Button::MidiControl);
+    press(*e, ts::Button::Soft1);
+    press(*e, ts::Button::Up);
+    CHECK(shown(e->snapshot().panel).find("SYS-EX=ON") != std::string::npos);
+    constexpr int kLong = 96000;  // 2 s at 48 kHz in one call
+    e->prepare(48000, kLong);
+    e->setMidiOut(collectOut, nullptr);
+    g_out.clear();
+    const uint8_t ask[] = {0xF0, 0x0F, 0x07, 0x00, 0x00, 0x00, 0x00, 0x07, 0xF7};
+    e->midi(0, ask, sizeof ask);
+    std::vector<float> l(kLong), r(kLong), al(kLong), ar(kLong);
+    const uint64_t before = e->snapshot().midiOutBytes;
+    e->render(l.data(), r.data(), al.data(), ar.data(), kLong);
+    const uint64_t bytes = e->snapshot().midiOutBytes - before;
+    std::printf("  out: %llu bytes in one block; DUART dropped %u\n", static_cast<unsigned long long>(bytes),
+                e->machine().duart().txDropped(ts::kMidiChannel));
+    CHECK(bytes > 5000);  // 2 s of the line, 6250 characters
+    CHECK_EQ(e->machine().duart().txDropped(ts::kMidiChannel), 0u);
     e->setMidiOut(nullptr, nullptr);
 }
 

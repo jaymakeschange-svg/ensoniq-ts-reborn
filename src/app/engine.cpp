@@ -61,7 +61,7 @@ bool Engine::loadRam(const std::vector<uint8_t>& img, std::string& err) {
     booted_ = false;
     autoLoad_ = answerAutoLoad_ ? AutoLoad::Watch : AutoLoad::Off;
     requested_ = current_ = -1;
-    dirty_ = false;
+    dirty_ = bootSelect_ = false;
     channel_ = 0;
     bankSeen_ = false;
     bankMsb_ = bankLsb_ = 0;
@@ -83,11 +83,13 @@ bool Engine::MidiParse::feed(uint8_t b) {
         n = 0;
         sysex = b == 0xF0;
         status = b >= 0xF0 ? 0 : b;  // system messages end running status
+        open = b < 0xF0 || sysex;
         return false;
     }
     if (sysex || status == 0) return false;
     d[n++] = b;
-    if (n < ((status & 0xE0) == 0xC0 ? 1 : 2)) return false;
+    open = n < ((status & 0xE0) == 0xC0 ? 1 : 2);
+    if (open) return false;
     n = 0;
     return true;
 }
@@ -176,10 +178,9 @@ void Engine::sendSelect(const uint8_t* b, int n) {
 }
 
 void Engine::blockStart() {
-    bool bootEnd = false;
     // DECISION A130: with stand-ins the boot ends when the restore does (restoreStep), not before.
     if (!booted_ && frames_ >= kBootFrames && !restoring_.load(std::memory_order_relaxed)) {
-        booted_ = bootEnd = true;
+        booted_ = bootSelect_ = true;
         current_ = 0;  // DECISION A105: OS v3.10 boots, cold or warm, to U0-0 (program 0, bank 0/0)
         dirty_ = true;
     }
@@ -188,7 +189,14 @@ void Engine::blockStart() {
         // DECISION A105: at the boot's end the restored select goes out once when it selects the request,
         // even for program 0: the boot leaves U0-0, and R2-0 differs from it only in its bank.
         const bool restore = setSelLen_ > 0 && setSelProgram_ == requested_;
-        if (requested_ >= 0 && (requested_ != current_ || (bootEnd && restore))) {
+        const bool send = requested_ >= 0 && (requested_ != current_ || (bootSelect_ && restore));
+        // DECISION A105: the select goes on DUART A's wire ahead of the bytes still held (A101), so only between two
+        // messages there, never inside a sysex or a split message, and with room for it; otherwise it waits. A
+        // message left open with nothing more on its way (a sysex with no F7) does not hold it.
+        const size_t len = restore ? static_cast<size_t>(setSelLen_) : 2;
+        const bool wait = (inParse_.open && midiWaiting() > 0) ||
+                          m_->duart().rxQueued(ts::kMidiChannel) + len > duart::Duart::kRxQueue;
+        if (send && !wait) {
             if (restore) {
                 sendSelect(setSel_.data(), setSelLen_);
             } else {
@@ -198,7 +206,7 @@ void Engine::blockStart() {
             current_ = requested_;
             ++programsSent_;
         }
-        dirty_ = false;
+        if (!send || !wait) dirty_ = bootSelect_ = false;
     }
     for (size_t i = 0; i < wantAnalog_.size(); ++i) {
         const auto a = static_cast<ts::Analog>(i);
@@ -602,11 +610,6 @@ void Engine::render(float* mainL, float* mainR, float* auxL, float* auxR, int fr
         done += n;
     }
     feedMidi(UINT64_MAX);  // bytes due after the frames this block ran; any the wire has no room for stay held
-    // DECISION A2: MIDI out is drained every block and counted; DECISION A133: and handed out whole.
-    for (uint8_t b; m_->popMidiOut(b);) {
-        ++midiOut_;
-        midiOutByte(b);
-    }
     // DECISION A103: published under try_lock; the block is skipped when the GUI holds the lock.
     if (snapMu_.try_lock()) {
         snap_.panel = m_->panel();
@@ -645,6 +648,12 @@ void Engine::renderPiece(float* const out[kChannels], int frames) {
         ts::Audio a;
         m_->runFrame(a);
         ++frames_;
+        // DECISION A2: MIDI out is drained every machine frame and counted (the DUART's 256 characters are 82 ms of
+        // line, shorter than a long host block); DECISION A133: and handed out whole.
+        for (uint8_t b; m_->popMidiOut(b);) {
+            ++midiOut_;
+            midiOutByte(b);
+        }
         const int16_t s[kChannels] = {a.mainL, a.mainR, a.auxL, a.auxR};
         rs_->process(s, 1, out_);
     }
