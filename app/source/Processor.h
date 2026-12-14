@@ -49,7 +49,7 @@ public:
     CdDrive& cdDrive() { return cd_; }
     // DECISION A129: what the OS read from each medium, both modes (A138); message thread.
     ens::app::MediaRecord& record() { return record_; }
-    // DECISION A129: a floppy's newly read blocks into the record (Project mode only), from a copy of the disk in the
+    // DECISION A129: a floppy's newly read blocks into the record (both modes, A138), from a copy of the disk in the
     // drive or a disk leaving it (DiskDrive::poll). Message thread.
     void capture(const ens::ts::Disk& d);
     // DECISION A136: a .syx file sent into MIDI in at the wire's pace (3 KB a second), message thread. False with err
@@ -67,7 +67,7 @@ public:
     void receiveLongMidi(std::vector<uint8_t> bytes);
     // The engine's MIDI-out callback (A133, A145); public for the checks.
     static void addMidiOut(void* self, const uint8_t* data, int size);
-    // Counts the engines made by restart, so the drive knows its counts belong to a replaced one (A119).
+    // Counts the engines made by restart or ended by stopMachine, so the drive knows its counts belong to a replaced one (A119).
     uint32_t engineGeneration() const { return engineGen_.load(); }
 
     // Message thread. Each suspends processing around the engine swap itself.

@@ -14,8 +14,6 @@ public:
     uint8_t read(bool a0);              // a0 false: Auxiliary Status; true: the addressed register
     void write(bool a0, uint8_t v);     // a0 false: address register; true: the addressed register
     void attach(int id, ScsiTarget* t) { if (id >= 0 && id < 8) targets_[id] = t; }
-    bool interrupt() const { return int_; }
-    uint8_t reg(int r) const { return regs_[r]; }   // tests
     uint8_t address() const { return addr_; }       // tests
 
 private:
