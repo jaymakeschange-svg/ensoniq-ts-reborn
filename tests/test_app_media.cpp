@@ -193,6 +193,8 @@ TEST(media_label_from_id_block) {
     CHECK_EQ(app::ensoniqLabel(id), std::string("CDR-013"));
     writeId(id, " ED-1  ");
     CHECK_EQ(app::ensoniqLabel(id), std::string("ED-1"));
+    writeId(id, "\0\0AB\0  ");  // NULs are padding at either end, as spaces are
+    CHECK_EQ(app::ensoniqLabel(id), std::string("AB"));
     id[38] = 0;  // no "ID": not an Ensoniq ID block
     CHECK_EQ(app::ensoniqLabel(id), std::string());
     auto d = loadDisk(kEd001);

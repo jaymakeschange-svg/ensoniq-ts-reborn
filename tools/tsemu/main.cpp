@@ -41,12 +41,14 @@
 // second for n emulated seconds (default 20) and prints "emulated <s>, host <s>, realtime x<f>".
 // Errors print "error: <msg>" and exit 2.
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <filesystem>
 #include <map>
 #include <set>
@@ -110,10 +112,13 @@ constexpr struct {
                     {Analog::CvPedal, "CV"},       {Analog::DataEntry, "DATA"},  {Analog::Battery, "BATTERY"},
                     {Analog::Reference, "REF"}, {Analog::Pressure, "PRESS"}};
 
-uint64_t parseNum(const std::string& opt, const std::string& v) {
+// Digits only: strtoull alone takes "-1" as 2^64 - 1, and a value past max wraps where it is stored.
+uint64_t parseNum(const std::string& opt, const std::string& v, uint64_t max = UINT64_MAX) {
     char* end = nullptr;
+    errno = 0;
     const unsigned long long n = std::strtoull(v.c_str(), &end, 10);
-    if (v.empty() || *end != '\0') fail("bad value '" + v + "' for " + opt);
+    if (v.empty() || !std::isdigit(static_cast<unsigned char>(v[0])) || *end != '\0' || errno == ERANGE || n > max)
+        fail("bad value '" + v + "' for " + opt);
     return n;
 }
 
@@ -510,10 +515,10 @@ int main(int argc, char** argv) {
             else if (a == "--trace") o.trace = v;
             else if (a == "--from") o.from = parseNum(a, v);
             else if (a == "--count") o.count = parseNum(a, v);
-            else if (a == "--last") o.last = static_cast<uint32_t>(parseNum(a, v));
+            else if (a == "--last") o.last = static_cast<uint32_t>(parseNum(a, v, UINT32_MAX));
             else if (a == "--press") o.presses.push_back(parsePress(v));
             else if (a == "--analog") o.analog.push_back(parseAnalog(v));
-            else if (a == "--tail") o.tailMs = static_cast<uint32_t>(parseNum(a, v));
+            else if (a == "--tail") o.tailMs = static_cast<uint32_t>(parseNum(a, v, UINT32_MAX));
             else if (a == "--aux") o.aux = v;
             else if (a == "--seconds") o.seconds = parseNum(a, v);
             else if (a == "--ram") o.ram = v;
@@ -522,6 +527,7 @@ int main(int argc, char** argv) {
             else if (a == "--cd") o.cd = v;
             else fail("unknown option " + a);
         }
+        if (!o.saveDisk.empty() && o.disk.empty()) fail("--save-disk needs --disk (the drive is empty without it)");
         std::error_code ec;
         if (!o.disk.empty() && !o.saveDisk.empty() &&
             (o.disk == o.saveDisk || std::filesystem::equivalent(o.disk, o.saveDisk, ec)))
@@ -532,6 +538,9 @@ int main(int argc, char** argv) {
         return boot(o);
     } catch (const Failure& f) {
         std::fprintf(stderr, "error: %s\n", f.msg.c_str());
+        return 2;
+    } catch (const std::exception& e) {  // out of memory, or a path the system cannot take
+        std::fprintf(stderr, "error: %s\n", e.what());
         return 2;
     }
 }

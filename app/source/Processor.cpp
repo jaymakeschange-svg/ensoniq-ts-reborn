@@ -560,6 +560,7 @@ void TsProcessor::tick() {
     // another thread starts a new restore that the snapshot would then finish early.
     if (restoreRan_) {
         const std::lock_guard<std::mutex> lock(stateMu_);
+        if (!engine_) return;  // a host's state load may have stopped the machine (A137) while this waited
         const auto s = engine_->snapshot();
         if (restoreRan_ && s.frames > 0 && !s.restoring) finishRestore(s.restoreClean);
     }
@@ -593,7 +594,7 @@ void TsProcessor::tick() {
 }
 
 void TsProcessor::prepareToPlay(double sampleRate, int maximumExpectedSamplesPerBlock) {
-    rate_ = sampleRate;
+    rate_ = sampleRate > 0 ? sampleRate : 0;  // no rate (0 or NaN from a host): unprepared, silent (Engine::prepare)
     block_ = std::max(1, maximumExpectedSamplesPerBlock);
     auxL_.assign(static_cast<size_t>(block_), 0.0f);  // DECISION A109: Aux when its bus is off
     auxR_.assign(static_cast<size_t>(block_), 0.0f);

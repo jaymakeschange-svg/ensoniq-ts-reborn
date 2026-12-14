@@ -563,6 +563,24 @@ TEST(engine_midi_out_whole_messages) {
     e->setMidiOut(nullptr, nullptr);
 }
 
+// A host that prepares with no rate (0, negative or NaN) leaves the engine unprepared: silence, not a resampler built
+// for an infinite ratio. A later good rate prepares it again.
+TEST(engine_prepare_refuses_no_rate) {
+    auto e = makeEngine();
+    if (!e) return;
+    float l[kBlock], r[kBlock], al[kBlock], ar[kBlock];
+    for (const double bad : {0.0, -44100.0, std::nan("")}) {
+        e->prepare(bad, kBlock);
+        std::fill_n(l, kBlock, 1.0f);
+        e->render(l, r, al, ar, kBlock);
+        CHECK_EQ(l[0], 0.0f);
+        CHECK_EQ(e->snapshot().frames, 0u);
+    }
+    e->prepare(48000, kBlock);
+    e->render(l, r, al, ar, kBlock);
+    CHECK(e->snapshot().frames > 0);
+}
+
 // DECISION A2: MIDI out is drained as the machine runs, not once a block, so a host block longer than the DUART's
 // 256 characters of line (82 ms at 31 250 baud) loses none of a long reply: an Internal Program Bank Dump Request
 // (TS MIDI spec 3.1.8: F0 0F 07 00 <device 0> 00, the family code as the Identity Reply gives it, command 07 as two

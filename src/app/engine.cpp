@@ -40,6 +40,10 @@ Engine::~Engine() {  // message thread, audio stopped: free what is still in a s
 }
 
 void Engine::prepare(double outRate, int maxBlock) {
+    if (!(outRate > 0)) {  // a host with no rate (0 before setup, or NaN): unprepared, so silent (render)
+        rs_.reset();
+        return;
+    }
     outRate_ = outRate;
     maxBlock_ = std::max(1, maxBlock);
     rs_ = std::make_unique<Resampler>(kFrameHz, outRate, static_cast<int>(kChannels));  // DECISION A100
