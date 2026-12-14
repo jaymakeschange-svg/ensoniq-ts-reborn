@@ -23,8 +23,11 @@ public:
 
     explicit DiskDrive(TsProcessor& p) : proc_(p) {}
 
-    // Decodes the file and puts it in the drive; on failure (err) the drive keeps what it had.
-    bool open(const juce::File& f, juce::String& err);
+    // Decodes the file and puts it in the drive; on failure (err) the drive keeps what it had. DECISION A146: an .EFT
+    // (a Giebler single file) goes in as a new disk holding it, with no file to save to (Save As asks); several
+    // files, all .EFT, make one disk.
+    bool open(const juce::File& f, juce::String& err) { return open(juce::Array<juce::File>{f}, err); }
+    bool open(const juce::Array<juce::File>& files, juce::String& err);
     // An unformatted disk, "Untitled (blank)" until saved as a file. False when the drive is busy.
     bool newBlank(ens::ts::Density d);
     // To the file it came from, in its format, through <file>.tmp. False with err at once when there is no
@@ -51,7 +54,7 @@ public:
 
     // The dialogs (A119, A120), message thread. The drive's menu, at the control clicked.
     void showMenu(juce::Component* target);
-    void openAsked(const juce::File& f);  // a file dropped on the panel: asks first, then opens
+    void openAsked(const juce::Array<juce::File>& files);  // files dropped on the panel: asks first, then opens
     // `then` runs at once when the disk has no unsaved writes, else once the user saved it (Save, or Save As
     // for a disk with no writable file) or chose Don't Save; Cancel or a failed save drops it.
     void askThen(std::function<void()> then);
@@ -88,6 +91,7 @@ private:
     ens::ts::Density density_ = ens::ts::Density::Double;
     int cylinders_ = ens::ts::Disk::kCylinders;  // DECISION T30: more on an HFE super disk
     juce::File file_;  // empty for a new disk
+    juce::File eft_;   // A146: the first .EFT a new disk was built from, for its name; else empty
     ens::ts::ImageFormat format_ = ens::ts::ImageFormat::Raw;
     std::vector<uint8_t> header_;  // as decoded, kept for saving in the same format
     uint32_t baseWrites_ = 0;      // Disk::writes() at the last open, new or save

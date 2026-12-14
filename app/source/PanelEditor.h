@@ -47,7 +47,7 @@ public:
     bool keyboardShown() const { return shown_; }
     bool sliding() const { return slide_.isTimerRunning(); }
 
-    bool isInterestedInFileDrag(const juce::StringArray& files) override { return files.size() == 1; }
+    bool isInterestedInFileDrag(const juce::StringArray& files) override { return !files.isEmpty(); }  // A146
     void filesDropped(const juce::StringArray& files, int, int) override;
 
 private:

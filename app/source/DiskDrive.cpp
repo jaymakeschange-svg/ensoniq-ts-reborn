@@ -17,6 +17,26 @@ constexpr juce::int64 kMaxImageBytes = 16 * 1024 * 1024;
 
 // DECISION A119: the chooser lists the extensions formatForName knows, both cases (Linux matches case).
 const char* const kImageFiles = "*.img;*.IMG;*.gkh;*.GKH;*.ede;*.EDE;*.eda;*.EDA;*.edt;*.EDT;*.hfe;*.HFE";
+// DECISION A146: Open also lists Giebler single files, which are never saved to.
+const char* const kOpenFiles =
+    "*.img;*.IMG;*.gkh;*.GKH;*.ede;*.EDE;*.eda;*.EDA;*.edt;*.EDT;*.hfe;*.HFE;*.eft;*.EFT";
+
+// The file's bytes; empty (for decodeImage to refuse) past kMaxImageBytes. False with err when it cannot be read.
+bool readImage(const juce::File& f, std::vector<uint8_t>& bytes, juce::String& err) {
+    if (!f.existsAsFile()) {
+        err = "Cannot read " + f.getFullPathName();
+        return false;
+    }
+    if (f.getSize() > kMaxImageBytes) return true;
+    juce::MemoryBlock mb;
+    if (!f.loadFileAsData(mb)) {
+        err = "Cannot read " + f.getFullPathName();
+        return false;
+    }
+    const auto* b = static_cast<const uint8_t*>(mb.getData());
+    bytes.assign(b, b + mb.getSize());
+    return true;
+}
 
 }  // namespace
 
@@ -80,26 +100,20 @@ juce::String DiskDrive::notNow() const {
 
 // DECISION A119: the format comes from the content (decodeImage), never the name; a raw file's size decides
 // the density. Opening does not reset the machine: the OS sees a disk change.
-bool DiskDrive::open(const juce::File& f, juce::String& err) {
+bool DiskDrive::open(const juce::Array<juce::File>& files, juce::String& err) {
     err = {};
-    std::vector<uint8_t> bytes;
-    if (!f.existsAsFile()) {
-        err = "Cannot read " + f.getFullPathName();
+    if (files.isEmpty()) {
+        err = "No file to open.";
         return false;
     }
-    if (f.getSize() <= kMaxImageBytes) {
-        juce::MemoryBlock mb;
-        if (!f.loadFileAsData(mb)) {
-            err = "Cannot read " + f.getFullPathName();
-            return false;
-        }
-        const auto* b = static_cast<const uint8_t*>(mb.getData());
-        bytes.assign(b, b + mb.getSize());
-    }
+    std::vector<std::vector<uint8_t>> all(static_cast<size_t>(files.size()));
+    for (int i = 0; i < files.size(); ++i)
+        if (!readImage(files[i], all[static_cast<size_t>(i)], err)) return false;
     ens::ts::DecodedImage im;
     std::string why;
-    if (!ens::ts::decodeImage(bytes, im, why)) {
-        err = "Not opened, " + juce::String(why) + ": " + f.getFullPathName();
+    if (all.size() == 1 ? !ens::ts::decodeImage(all[0], im, why) : !ens::ts::eftDisk(all, im, why)) {
+        const auto where = files.size() == 1 ? files[0] : files[0].getParentDirectory();
+        err = "Not opened, " + juce::String(why) + ": " + where.getFullPathName();
         return false;
     }
     if (engine() == nullptr) {
@@ -117,8 +131,10 @@ bool DiskDrive::open(const juce::File& f, juce::String& err) {
     in_ = true;
     density_ = density;
     cylinders_ = cylinders;
-    file_ = f;
-    format_ = im.format;
+    const bool eft = im.format == ens::ts::ImageFormat::Eft;  // DECISION A146: never saved over the .EFT
+    file_ = eft ? juce::File() : files[0];
+    eft_ = eft ? files[0] : juce::File();
+    format_ = eft ? ens::ts::ImageFormat::Raw : im.format;
     header_ = std::move(im.header);
     baseWrites_ = writes;
     return true;
@@ -131,7 +147,7 @@ bool DiskDrive::newBlank(Density d) {
     in_ = true;
     density_ = d;
     cylinders_ = Disk::kCylinders;
-    file_ = juce::File();
+    file_ = eft_ = juce::File();
     format_ = ens::ts::ImageFormat::Raw;
     header_.clear();
     baseWrites_ = 0;
@@ -142,7 +158,7 @@ bool DiskDrive::eject() {
     if (!in_) return true;
     if (!insert(nullptr)) return false;
     in_ = false;
-    file_ = juce::File();
+    file_ = eft_ = juce::File();
     header_.clear();
     return true;
 }
@@ -169,6 +185,8 @@ bool DiskDrive::modified() const {
 juce::String DiskDrive::slotText() const {
     if (!in_) return {};
     const bool m = modified();
+    if (file_ == juce::File() && eft_ != juce::File())  // DECISION A146
+        return eft_.getFileName() + (m ? " (new disk, modified)" : " (new disk)");
     if (file_ == juce::File()) return m ? "Untitled (modified)" : "Untitled (blank)";
     return file_.getFileName() + (m ? " (modified)" : "");
 }
@@ -275,6 +293,7 @@ void DiskDrive::poll() {
     }
     if (save_->swaps == swaps_) {  // still in the drive: the file it is saved in is its file now
         file_ = save_->file;
+        eft_ = juce::File();
         format_ = save_->format;
         header_ = save_->header;
         baseWrites_ = copy->writes();
@@ -337,10 +356,10 @@ void DiskDrive::showMenu(juce::Component* target) {
     m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target));
 }
 
-void DiskDrive::openAsked(const juce::File& f) {
-    askThen([this, f] {
+void DiskDrive::openAsked(const juce::Array<juce::File>& files) {
+    askThen([this, files] {
         juce::String err;
-        if (!open(f, err)) showError(err);
+        if (!open(files, err)) showError(err);
     });
 }
 
@@ -402,12 +421,13 @@ void DiskDrive::saveThen(std::function<void()> then) {
 void DiskDrive::chooseOpen() {
     const auto from = file_ != juce::File() ? file_.getParentDirectory()
                                             : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
-    chooser_ = std::make_unique<juce::FileChooser>("Open a disk image", from, kImageFiles);
-    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+    chooser_ = std::make_unique<juce::FileChooser>("Open a disk image, or .EFT files", from, kOpenFiles);
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles |
+                              juce::FileBrowserComponent::canSelectMultipleItems,  // DECISION A146: several .EFT
                           [self = juce::WeakReference<DiskDrive>(this)](const juce::FileChooser& fc) {
-                              const auto f = fc.getResult();
+                              const auto files = fc.getResults();
                               juce::String err;
-                              if (self != nullptr && f != juce::File() && !self->open(f, err)) showError(err);
+                              if (self != nullptr && !files.isEmpty() && !self->open(files, err)) showError(err);
                           });
 }
 
@@ -426,9 +446,10 @@ void DiskDrive::chooseSysex() {
 }
 
 void DiskDrive::chooseSaveAs(std::function<void()> then) {
-    const auto from = file_ != juce::File()
-                          ? file_
-                          : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.img");
+    const auto from = file_ != juce::File() ? file_
+                      : eft_ != juce::File()  ? eft_.withFileExtension("img")  // DECISION A146
+                                              : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                                                    .getChildFile("Untitled.img");
     chooser_ = std::make_unique<juce::FileChooser>("Save the disk image (.img, .gkh, .ede, .eda or .hfe)", from,
                                                    kImageFiles);
     chooser_->launchAsync(

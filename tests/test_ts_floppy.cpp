@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -236,4 +237,45 @@ TEST(ts_format_and_save_roundtrip) {
     CHECK(s.text);
     CHECK(rowText(fresh->panel(), 0).find("LOAD FILE=") == 0);
     CHECK(shows(fresh->panel(), name.c_str()));
+
+    // DECISION T36: the OS's own format matches eftDisk's layout (the ID block but its label, the OS block but the
+    // free count, the main directory, the FAT's reserved entries), and the file it saved, taken out as an EFT,
+    // makes a disk the OS lists and loads.
+    const Disk& os = *m->disk();
+    const uint8_t* e = os.block(24);  // sub-directory 1, its first entry: the program saved
+    const int blocks = e[14] << 8 | e[15];
+    std::vector<uint8_t> f(512, 0);
+    f[0] = 0x0D;
+    f[1] = 0x0A;
+    f[0x2F] = 0x0D;
+    f[0x30] = 0x0A;
+    f[0x31] = 0x1A;
+    std::memcpy(&f[0x12], e + 2, 11);
+    f[0x32] = e[1];
+    f[0x33] = e[0];
+    std::memcpy(&f[0x34], e + 14, 4);
+    std::memcpy(&f[0x3D], e + 23, 3);
+    for (int b = e[18] << 24 | e[19] << 16 | e[20] << 8 | e[21], n = 0; n < blocks; ++n) {
+        f.insert(f.end(), os.block(b), os.block(b) + 512);
+        const uint8_t* fat = os.block(5 + b / 170) + (b % 170) * 3;
+        b = fat[0] << 16 | fat[1] << 8 | fat[2];
+    }
+    DecodedImage eft;
+    CHECK(decodeImage(f, eft, err));
+    if (!eft.disk) return;
+    const Disk& ours = *eft.disk;
+    CHECK(std::memcmp(os.block(1), ours.block(1), 30) == 0 && std::memcmp(os.block(1) + 38, "ID", 2) == 0);
+    CHECK(std::memcmp(os.block(2) + 4, ours.block(2) + 4, 26) == 0);
+    CHECK(std::memcmp(os.block(3), ours.block(3), 512) == 0 && std::memcmp(os.block(4), ours.block(4), 512) == 0);
+    CHECK(std::memcmp(os.block(5), ours.block(5), 28 * 3) == 0);
+    CHECK(std::memcmp(e, ours.block(24), 18) == 0);  // the type, name and sizes
+    auto third = bootWith(std::move(eft.disk));
+    if (!third) return;
+    openDiskLoad(*third);
+    CHECK(watch(*third, 3000, "TYPE=1-PROGRAM").text);
+    CHECK(shows(third->panel(), name.c_str()));
+    tap(*third, Button::Soft3);  // *YES*
+    const Seen loaded = watch(*third, 10000, "DISK COMMAND COMPLETED");
+    std::printf("  EFT of %d blocks: |%s|\n", blocks, rowText(third->panel(), 0).c_str());
+    CHECK(loaded.text);
 }

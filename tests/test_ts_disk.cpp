@@ -365,3 +365,108 @@ TEST(image_hfe_user_files) {
     CHECK(decodeImage(f84, d84, err));
     CHECK(d84.disk && d84.disk->cylinders() == 80 && d84.disk->density() == Density::Double);
 }
+
+namespace {
+
+// An EFT as Giebler's tools write one (T36): the header of SONO_2.EFT (a TS-10 1-SEQUENCE file, misc/EFT support)
+// with the name, type, type-dependent byte and size given, then `blocks` blocks each filled with its own number.
+std::vector<uint8_t> eft(const char* name, uint8_t type, uint8_t info, uint16_t blocks, uint32_t bytes) {
+    std::vector<uint8_t> f(512u * (1u + blocks), 0);
+    const char text[] = "\r\nTS-10 File:   ";
+    std::memcpy(f.data(), text, sizeof text - 1);
+    std::memset(&f[0x12], ' ', 11);
+    std::memcpy(&f[0x12], name, std::strlen(name));
+    std::memcpy(&f[0x1E], "    1 Sequence   \r\n\x1a", 20);
+    f[0x32] = type;
+    f[0x33] = info;
+    f[0x34] = f[0x36] = uint8_t(blocks >> 8);
+    f[0x35] = f[0x37] = uint8_t(blocks);
+    f[0x38] = 0x05;  // where it was on its disk: not used
+    f[0x39] = 0x6A;
+    f[0x3D] = uint8_t(bytes >> 16);
+    f[0x3E] = uint8_t(bytes >> 8);
+    f[0x3F] = uint8_t(bytes);
+    for (uint16_t b = 0; b < blocks; ++b) std::fill_n(&f[512u * (1u + b)], 512, uint8_t(b + 1));
+    return f;
+}
+
+uint32_t be(const uint8_t* p, int n) {
+    uint32_t v = 0;
+    for (int i = 0; i < n; ++i) v = v << 8 | p[i];
+    return v;
+}
+
+uint32_t fat(const Disk& d, int block) { return be(d.block(5 + block / 170) + (block % 170) * 3, 3); }
+
+}  // namespace
+
+// T36: one EFT gives an HD disk laid out as the TS formats one (TSD-1004's blocks 1-27), the file in sub-directory 1
+// from block 28 with its directory entry from the header, the FAT chained and the free count reduced.
+TEST(eft_file_becomes_a_ts_disk) {
+    const auto f = eft("  SONO 2", 0x29, 0x00, 16, 7632);
+    CHECK(isEft(f));
+    DecodedImage out;
+    std::string err;
+    CHECK(decodeImage(f, out, err));
+    CHECK(out.format == ImageFormat::Eft && out.header.empty());
+    if (!out.disk) return;
+    const Disk& d = *out.disk;
+    CHECK(d.density() == Density::High);
+    const uint8_t id[] = {0x00, 0x80, 0x01, 0x00, 0x00, 0x14, 0x00, 0x02, 0x00, 0x50, 0x00, 0x00, 0x02, 0x00,
+                          0x00, 0x00, 0x0C, 0x80, 0x1E, 0x02};
+    CHECK(std::memcmp(d.block(1), id, sizeof id) == 0);
+    CHECK(std::memcmp(d.block(1) + 30, "\xFFSONO 2 ID", 10) == 0);
+    CHECK(std::memcmp(d.block(1) + 40, d.block(1), 40) == 0);
+    CHECK_EQ(be(d.block(2), 4), 3200u - 28u - 16u);
+    CHECK(d.block(2)[9] == 2 && std::memcmp(d.block(2) + 28, "OS", 2) == 0);
+    CHECK(d.block(3)[1] == 0 && d.block(3)[27] == 2 && std::memcmp(d.block(3) + 28, "sub direct 1", 12) == 0);
+    CHECK_EQ(be(d.block(3) + 26 + 18, 4), 24u);
+    CHECK(d.block(3)[53] == 2 && std::memcmp(d.block(3) + 54, "sub direct 2", 12) == 0);
+    CHECK_EQ(be(d.block(3) + 52 + 18, 4), 26u);
+    for (int b : {4, 25, 27}) CHECK(std::memcmp(d.block(b) + 510, "DR", 2) == 0);
+    for (int b = 5; b <= 23; ++b) CHECK(std::memcmp(d.block(b) + 510, "FB", 2) == 0);
+    for (int b = 0; b < 28; ++b) CHECK_EQ(fat(d, b), 1u);
+    for (int b = 28; b < 43; ++b) CHECK_EQ(fat(d, b), uint32_t(b + 1));
+    CHECK_EQ(fat(d, 43), 1u);
+    CHECK_EQ(fat(d, 44), 0u);
+    const uint8_t* e = d.block(24);
+    CHECK(e[0] == 0 && e[1] == 0x29 && std::memcmp(e + 2, "  SONO 2   \0", 12) == 0);
+    CHECK_EQ(be(e + 14, 2), 16u);
+    CHECK_EQ(be(e + 16, 2), 16u);
+    CHECK_EQ(be(e + 18, 4), 28u);
+    CHECK_EQ(e[22], 0);
+    CHECK_EQ(be(e + 23, 3), 7632u);
+    CHECK(e[26 + 1] == 0);  // one file only
+    CHECK(d.block(28)[0] == 1 && d.block(43)[511] == 16);
+    CHECK(encodeImage(d, ImageFormat::Eft, {}).empty());
+}
+
+// T36: several EFTs on one disk, in order, numbered within their type, the 40th in sub-directory 2; a file that is
+// not an EFT, or more than an HD disk holds, is refused.
+TEST(eft_files_share_a_disk) {
+    std::vector<std::vector<uint8_t>> files;
+    files.push_back(eft("SEQS", 0x2B, 0x20, 3, 1500));
+    for (int i = 0; i < 39; ++i) files.push_back(eft("PRESETS", 0x27, 0x00, 1, 400));
+    DecodedImage out;
+    std::string err;
+    CHECK(eftDisk(files, out, err));
+    if (!out.disk) return;
+    const Disk& d = *out.disk;
+    const uint8_t* e = d.block(24);
+    CHECK(e[0] == 0x20 && e[1] == 0x2B && e[22] == 0 && be(e + 18, 4) == 28u);
+    CHECK(e[26 + 1] == 0x27 && e[26 + 22] == 0 && be(e + 26 + 18, 4) == 31u);
+    CHECK(e[38 * 26 + 1] == 0x27 && e[38 * 26 + 22] == 37);
+    const uint8_t* e2 = d.block(26);
+    CHECK(e2[1] == 0x27 && e2[22] == 38 && be(e2 + 18, 4) == 31u + 38u);
+    CHECK_EQ(be(d.block(2), 4), 3200u - 28u - 3u - 39u);
+    CHECK_EQ(fat(d, 30), 1u);
+    CHECK(d.block(31)[0] == 1);
+
+    files.push_back(std::vector<uint8_t>(1024, 0));
+    CHECK(!eftDisk(files, out, err) && err.find("file 41") != std::string::npos);
+    CHECK(!eftDisk({eft("BIG", 0x25, 0, 3000, 0), eft("BIG2", 0x25, 0, 200, 0)}, out, err));
+    CHECK(err.find("3172") != std::string::npos);
+    auto cut = eft("CUT", 0x29, 0, 4, 100);
+    cut.pop_back();
+    CHECK(!isEft(cut));
+}
