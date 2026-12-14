@@ -103,11 +103,14 @@ So sequencer memory ends at 0x038000 on a stock TS and at 0x078000 with the SQX-
 would report the SQX-70), and the 32 KB that 0x038000–0x03FFFF would be in OSRAM are its top 32 KB,
 seen at 0xFF8000. SEQEXP is the 256 KB from 0x038000.
 
-The default machine is a stock TS-10 (design section 4 lists the SQX-70 as a non-goal): SEQEXP/ is
+The core's default machine is a stock TS-10 (design section 4 lists the SQX-70 as a non-goal; the app fits the
+expander, A147): SEQEXP/ is
 decoded but the sockets are empty, modelled as reads of 0 and lost writes, untraced (the board would
 give open bus; 0 is enough for the probe to fail). The OS then shows FREE=31775 and keeps sequences in
 OSRAM (ts_stock_sequence_is_kept_in_osram). `Machine::create(roms, err, true)` or `tsemu --sqx70` fits
-the expander: FREE=97311 and sequences from 0x077FFF down (ts_sqx70_sequence_is_kept_in_seqexp). Before
+the expander: FREE=97311 and sequences from 0x077FFF down (ts_sqx70_sequence_is_kept_in_seqexp). The OS
+probes only from a cold start: a stock battery image powered on with the expander keeps its FREE count and its
+sequences (ts_stock_memory_keeps_its_size_with_sqx70). Before
 Task 8 the low OSRAM window reached 0x03FFFF: the probe passed, the OS reported FREE=97311, and a kept
 sequence went to unmapped space at 0x068000 up and was lost.
 

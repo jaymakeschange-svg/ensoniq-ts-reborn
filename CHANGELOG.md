@@ -4,6 +4,19 @@ What changed in each release of TS Reborn. Issue numbers are on
 [GitHub](https://github.com/rommix0/ensoniq-ts-reborn/issues); the letter-and-number ids (A137, T31) are entries in
 [docs/decisions.md](docs/decisions.md).
 
+## Unreleased
+
+### Added
+
+- **Giebler `.EFT` files** in the disk drive: one file, or several chosen or dropped together, goes in as a new
+  TS disk holding them. Save Disk Image As... keeps it as a disk image; the `.EFT` files are never written. (#14,
+  T36, A146)
+- **The SQX-70 sequence expander** in every machine: 97,311 sequencer events in place of 31,775, as the TS-10 and
+  TS-12 kit. The size is set at a cold start, so an existing memory keeps its sequences and its size; save them to
+  disk, then use Erase memory... or the TS's own reset (hold PRESETS, press the first soft button) to get the larger
+  memory. Large sequence files from a TS with the kit, which said "FILE TOO LARGE TO LOAD", now load, and SysEx
+  messages up to 1 MB (a full sequencer dump is 768 KB) cross MIDI in and out. (#15, A147)
+
 ## 1.1.1 (2026-12-03)
 
 ### Added
