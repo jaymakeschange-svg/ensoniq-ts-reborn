@@ -533,7 +533,8 @@ TEST(host_transfers_while_halted_one_per_idle_step) {
     CHECK_EQ(e.gpr(0x21), 0u);
 }
 
-// The KS-32 firmware boot and program-load sequences (KS-32 Reborn's docs/rom-investigation/data/esp_init_sequence.json).
+// The KS-32 firmware boot and program-load sequences (KS-32 Reborn's
+// docs/rom-investigation/data/esp_init_sequence.json).
 TEST(host_firmware_boot_sequence) {
     HostBus bus;
     Esp e(bus);

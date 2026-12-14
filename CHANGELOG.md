@@ -17,6 +17,21 @@ What changed in each release of TS Reborn. Issue numbers are on
   memory. Large sequence files from a TS with the kit, which said "FILE TOO LARGE TO LOAD", now load, and SysEx
   messages up to 1 MB (a full sequencer dump is 768 KB) cross MIDI in and out. (#15, A147)
 
+### Fixed
+
+- **MIDI out with large host buffers**: the TS's MIDI out is collected as the machine runs, not once per audio block,
+  so a block longer than 82 ms (a 4096-sample buffer, an offline bounce) no longer loses part of a long SysEx reply. (A2)
+- **A sound change from the host during incoming SysEx** waits for the SysEx to end instead of cutting into it. (A105)
+- **HFE images of more than 128 cylinders** were saved with the track list over track 0's first bytes; they are now
+  written whole. An HFE file with a damaged sector ID is refused instead of opening with that sector blank. (T30)
+- **Save Disk Image As...** refuses a `.eft` name, so it never writes a disk image over a `.EFT` file; dropping
+  several files that are not all `.EFT` names the one that is not. (A146)
+- A host that prepares the plugin with no sample rate gets silence instead of a hang; a state load from a host thread
+  while the timer runs can no longer reach a stopped machine.
+- Disk and CD labels padded with NULs in front are trimmed, so one disk is not recorded as two. (A131)
+- `tsemu` refuses negative and out-of-range numbers and `--save-disk` without `--disk`, and opens a CD image whose
+  path is not plain ASCII.
+
 ## 1.1.1 (2026-12-03)
 
 ### Added

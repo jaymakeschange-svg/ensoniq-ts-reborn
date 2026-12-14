@@ -16,6 +16,9 @@ bool endsWithNoCase(const std::string& s, const char* ext) {
 }
 }  // namespace
 
+// Paths are opened as given, through std::ifstream (the system's narrow encoding, as files.cpp opens a disk image):
+// MinGW's std::filesystem takes a narrow string as UTF-8 and throws on others. It is used only to look in the .cue's
+// folder, and a name it cannot take there is not the one.
 bool CdFile::open(const std::string& path, std::string& err) {
     f_.close();
     f_.clear();
@@ -23,20 +26,24 @@ bool CdFile::open(const std::string& path, std::string& err) {
     if (endsWithNoCase(path, ".iso")) {
         layout_ = isoLayout(path);
     } else if (endsWithNoCase(path, ".cue")) {
-        std::ifstream c(fs::path(path), std::ios::binary);
+        std::ifstream c(path, std::ios::binary);
         if (!c) { err = "cannot open " + path; return false; }
         const std::string text((std::istreambuf_iterator<char>(c)), std::istreambuf_iterator<char>());
         if (!parseCue(text, layout_, err)) return false;
-        std::error_code ec;
-        if (!fs::exists(fs::path(layout_.file), ec)) {
+        if (!std::ifstream(layout_.file, std::ios::binary)) {
             // The .cue often names the ripper's own path; look for the name beside the .cue instead.
-            const fs::path dir = fs::path(path).parent_path();
             const std::string want = baseName(layout_.file);
+            const size_t slash = path.find_last_of("/\\");
+            const std::string dir = slash == std::string::npos ? "." : path.substr(0, slash);
             std::string found;
-            for (const auto& e : fs::directory_iterator(dir.empty() ? fs::path(".") : dir, ec)) {
-                std::string name;  // a neighbour's name the narrow encoding cannot hold is not the one
-                try { name = e.path().filename().string(); } catch (const std::exception&) { continue; }
-                if (sameNameNoCase(name, want)) { found = e.path().string(); break; }
+            std::error_code ec;
+            try {
+                for (const auto& e : fs::directory_iterator(fs::path(dir), ec)) {
+                    std::string name;
+                    try { name = e.path().filename().string(); } catch (const std::exception&) { continue; }
+                    if (sameNameNoCase(name, want)) { found = dir + "/" + name; break; }
+                }
+            } catch (const std::exception&) {
             }
             if (found.empty()) { err = "image file not found: " + want; return false; }
             layout_.file = found;
@@ -45,12 +52,15 @@ bool CdFile::open(const std::string& path, std::string& err) {
         err = "unsupported CD image (use .iso or .cue)";
         return false;
     }
-    std::error_code ec;
-    const uint64_t bytes = fs::file_size(fs::path(layout_.file), ec);
-    if (ec) { err = "cannot open " + layout_.file; return false; }
-    if (!sectorCount(layout_, bytes, sectors_, err)) return false;
-    f_.open(fs::path(layout_.file), std::ios::binary);
-    if (!f_) { err = "cannot open " + layout_.file; sectors_ = 0; return false; }
+    f_.open(layout_.file, std::ios::binary);
+    if (!f_) { err = "cannot open " + layout_.file; return false; }
+    f_.seekg(0, std::ios::end);
+    const auto bytes = static_cast<uint64_t>(static_cast<std::streamoff>(f_.tellg()));
+    if (!sectorCount(layout_, bytes, sectors_, err)) {
+        sectors_ = 0;
+        f_.close();
+        return false;
+    }
     return true;
 }
 

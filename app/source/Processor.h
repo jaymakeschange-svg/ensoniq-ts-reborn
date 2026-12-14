@@ -67,7 +67,8 @@ public:
     void receiveLongMidi(std::vector<uint8_t> bytes);
     // The engine's MIDI-out callback (A133, A145); public for the checks.
     static void addMidiOut(void* self, const uint8_t* data, int size);
-    // Counts the engines made by restart or ended by stopMachine, so the drive knows its counts belong to a replaced one (A119).
+    // Counts the engines made by restart or ended by stopMachine, so the drive knows its counts belong to a replaced
+    // one (A119).
     uint32_t engineGeneration() const { return engineGen_.load(); }
 
     // Message thread. Each suspends processing around the engine swap itself.
