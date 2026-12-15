@@ -45,6 +45,7 @@ bool decodeGiebler(const std::vector<uint8_t>& f, DecodedImage& out, std::string
     // The disk-type byte (0x1FF: 3 or 7 DD, 0xCB or 0xCC HD) picks the density to try first; the file size
     // (512 + 512 per stored block + 1) must agree with the bitmap, which settles unknown type bytes.
     const bool hdFirst = f[0x1FF] >= 0x80;
+    err = "damaged Giebler file: the size does not match the bitmap";
     for (int pass = 0; pass < 2; ++pass) {
         const Density d = (pass == 0) == hdFirst ? Density::High : Density::Double;
         size_t stored = 0;
@@ -52,7 +53,14 @@ bool decodeGiebler(const std::vector<uint8_t>& f, DecodedImage& out, std::string
         const size_t b = bitmapAt(d);
         // The marker 0D 0A 1A sits just before the bitmap, and the size must be exact (T21).
         if (f[b - 3] != 0x0D || f[b - 2] != 0x0A || f[b - 1] != kEof) continue;
-        if (f.size() != kGiebHeader + stored * Disk::kSectorBytes + 1) continue;
+        if (f.size() != kGiebHeader + stored * Disk::kSectorBytes + 1) {
+            // A short file (a dump of a disk with read errors, issue #14) is named as such: no blocks are guessed.
+            const size_t held = (f.size() - kGiebHeader - 1) / Disk::kSectorBytes;
+            if (held < stored)
+                err = "damaged Giebler file: cut short, the bitmap lists " + std::to_string(stored) +
+                      " blocks and the file holds " + std::to_string(held);
+            continue;
+        }
         out.disk = Disk::formatted(d);
         out.format = ImageFormat::Giebler;
         out.header.assign(f.begin(), f.begin() + kGiebHeader);
@@ -62,9 +70,9 @@ bool decodeGiebler(const std::vector<uint8_t>& f, DecodedImage& out, std::string
             std::copy_n(f.begin() + std::ptrdiff_t(at), Disk::kSectorBytes, out.disk->block(int(n)));
             at += Disk::kSectorBytes;
         }
+        err.clear();
         return true;
     }
-    err = "damaged Giebler file: the size does not match the bitmap";
     return false;
 }
 
