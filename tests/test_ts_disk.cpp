@@ -142,6 +142,8 @@ TEST(image_giebler_refuses_damaged_files) {
     f = goodGiebler();
     f[0xA1] = 0x7F;  // bitmap now lists two blocks, the file holds one
     CHECK(!decodeImage(f, out, err));
+    // T21: a file cut short says so with both counts (issue #14's BACK01.EDT: 1059 listed, 659 held).
+    CHECK_EQ(err, std::string("damaged Giebler file: cut short, the bitmap lists 2 blocks and the file holds 1"));
     f = goodGiebler();
     f.erase(f.end() - 100, f.end());  // truncated body
     CHECK(!decodeImage(f, out, err));
