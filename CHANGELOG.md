@@ -11,6 +11,11 @@ What changed in each release of TS Reborn. Issue numbers are on
 - **Less CPU**: the emulation takes about 30% less processor time, idle and playing, with the same output to the last
   bit. (#16, A148, E35)
 
+### Fixed
+
+- **Giebler files that were cut short** (a dump of a disk with read errors, for instance) are still refused, but the
+  message now says so, with the number of blocks the file should hold and the number it has. (#14, T21)
+
 ## 1.1.2 (2026-12-13)
 
 ### Added
