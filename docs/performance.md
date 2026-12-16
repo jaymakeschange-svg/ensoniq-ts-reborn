@@ -11,7 +11,7 @@ panel's drawing is not in these numbers and has not been measured.
 | | Idle | 8-note chords |
 |---|---|---|
 | 1.1.2 | 22% | 27% |
-| With A148 (link-time optimisation) and E35 (ESP), and the resampler's loop reordered | 15% | 20% |
+| 1.2.0: A148 (link-time optimisation) and E35 (ESP), and the resampler's loop reordered | 15% | 20% |
 
 `tsemu bench` (the machine alone, chords): MSVC x3.84 before, x5.24 now; MinGW i686 x3.68 and x5.16; Linux GCC x4.6 and
 x6.8.

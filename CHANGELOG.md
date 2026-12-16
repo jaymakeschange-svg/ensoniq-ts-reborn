@@ -4,7 +4,7 @@ What changed in each release of TS Reborn. Issue numbers are on
 [GitHub](https://github.com/rommix0/ensoniq-ts-reborn/issues); the letter-and-number ids (A137, T31) are entries in
 [docs/decisions.md](docs/decisions.md).
 
-## Unreleased
+## 1.2.0 (2026-12-15)
 
 ### Changed
 
