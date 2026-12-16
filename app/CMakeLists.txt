@@ -1,6 +1,10 @@
 # TS Reborn, the JUCE app (Plan 4): Standalone and VST3 (and AU on the Mac, A144) around ens::app::Engine.
 # JUCE is fetched into the build directory (<build>/_deps), never into the source tree; configure with
 # -DFETCHCONTENT_SOURCE_DIR_JUCE=<a JUCE 8.0.16-security checkout> to build without a download.
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE OFF)  # DECISION A148: JUCE and the app are built as before
+if(MSVC AND ens_lto_ok)
+  add_link_options($<$<CONFIG:Release>:/LTCG>)  # the cores' code is generated at the link; without it the link restarts
+endif()
 enable_language(C)  # JUCE compiles C sources; the default builds stay C++ only
 include(FetchContent)
 FetchContent_Declare(juce

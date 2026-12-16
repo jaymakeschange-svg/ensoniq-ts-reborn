@@ -26,7 +26,7 @@ void Esp::reset() {
     // DECISION E23: reset clears GPRs, program, SPRs, the MAC, the AGEN, the DOL FIFO
     // (a fresh one, including its last-pushed word) and the pipeline; PC = 0.
     for (uint32_t& g : gpr_) g = 0;
-    for (uint64_t& w : instr_) w = 0;
+    for (int i = 0; i < kProgramSize; ++i) setInstr(i, 0);
     for (uint16_t& s : ser_) s = 0;
     dil_ = sigreg_ = cmr_ = 0;
     ccr_ = esp::Flags{};
@@ -108,7 +108,9 @@ void Esp::setGpr(int addr, uint32_t v24) { writeReg(addr, v24); }
 uint64_t Esp::instr(int i) const { return (i >= 0 && i < kProgramSize) ? instr_[i] : 0; }
 
 void Esp::setInstr(int i, uint64_t w48) {
-    if (i >= 0 && i < kProgramSize) instr_[i] = w48 & 0xFFFFFFFFFFFFull;
+    if (i < 0 || i >= kProgramSize) return;
+    instr_[i] = w48 & 0xFFFFFFFFFFFFull;
+    decoded_[i] = esp::Instr::decode(instr_[i]);
 }
 
 // ---- serial ports (plain latches; the serial control register is stored only, E29) -----
@@ -159,8 +161,7 @@ int Esp::advance(int slots) {
 // (so an ALU result reaches the MUL two steps later), MUL(k-1) commits before ALU(k) fetches
 // (next step), and ALU(k-1)'s MACH/MACL preload lands just before MUL(k) accumulates.
 bool Esp::step() {
-    const uint64_t w = instr_[pc_];
-    const esp::Instr in = esp::Instr::decode(w);
+    const esp::Instr& in = decoded_[pc_];
     const uint8_t d = in.d, c = in.c, b = in.b, a = in.a;
     const Op op = in.op;
     const esp::OpSelect& os = esp::opSelect(in.opsel);
@@ -179,8 +180,18 @@ bool Esp::step() {
     const bool skip = skippable && op != Op::CMP && esp::skipCondition(esp::packCcr(ccr_), cmr_);
     // (5) ALU(k) operand fetch. One-operand ops use B only; B = 244 reads DIL (case ii).
     const uint32_t aluA = os.aluSrcDil ? dil_ : readReg(a);
-    pAlu_ = {true, op, esp::alu(op, aluA, readReg(b), ccr_), a, os.aluToA, os.aluToFifo,
-             skippable, skip};
+    // DECISION E35: field by field, not a struct copied from a temporary (a store-forwarding stall on MSVC).
+    const esp::AluResult r = esp::alu(op, aluA, readReg(b), ccr_);
+    pAlu_.valid = true;
+    pAlu_.op = op;
+    pAlu_.r.value = r.value;
+    pAlu_.r.flags = r.flags;
+    pAlu_.r.writes = r.writes;
+    pAlu_.dest = a;
+    pAlu_.toA = os.aluToA;
+    pAlu_.toFifo = os.aluToFifo;
+    pAlu_.skippable = skippable;
+    pAlu_.skipped = skip;
     // (6) MUL(k) accumulate. DECISION E5: a skipped step leaves the accumulator alone.
     if (!skip) mac_.accumulate(prod, macBit);
     pMul_ = {true, mac_.readHigh(), c, os.mulToC, os.mulToFifo, skip};

@@ -15,9 +15,13 @@ uint32_t Agen::dbaseReload() const { return dlength20() & ~memsiz & kMask24; }
 uint32_t Agen::unit() const { return (memsiz & kMask24) + 1; }
 
 int Agen::shift() const {
-    int n = 0;
-    while (n < 24 && ((memsiz >> n) & 1)) n++;
-    return n;
+    if (memsiz != shiftOf) {  // DECISION E35: counted once per MEMSIZ value
+        int n = 0;
+        while (n < 24 && ((memsiz >> n) & 1)) n++;
+        shiftOf = memsiz;
+        shiftBits = n;
+    }
+    return shiftBits;
 }
 
 bool Agen::isIo(RamOp op) const { return op == RamOp::ReadIo || op == RamOp::WriteIo; }
@@ -38,7 +42,10 @@ uint32_t Agen::physical(RamOp op, uint32_t offset24) const {
             // DECISION E31: the wrap is a full modulo, so any DBASE or offset stays in the ring.
             s = ((dbase20() + offset24) & kMask24) & keep;
             const uint32_t len = dlength20() & keep;
-            if (s > len) s %= len + unit();
+            if (s > len) {
+                s -= len + unit();  // DECISION E35: one turn is the usual case, without the division
+                if (s > len) s %= len + unit();
+            }
             return ramWord(s);
         }
         case RamOp::ReadTableA:

@@ -13,15 +13,15 @@ namespace ens::app {
 // chunking the input does not change the output. Any ratio is accepted.
 class Resampler {
 public:
-    Resampler(double inRate, double outRate, int channels);
+    Resampler(double inRate, double outRate);
 
     // Consume inFrames interleaved frames and append every output frame that is now complete.
     void process(const int16_t* in, size_t inFrames, std::vector<float>& out);
 
 private:
+    static constexpr size_t kChannels = 4;  // the engine's; a constant so process() vectorizes
     static constexpr int kPhases = 512;
 
-    int channels_;
     int half_;          // input samples either side of the interpolation point
     int taps_;          // 2 * half_
     double step_;       // input frames per output frame

@@ -25,9 +25,8 @@ double besselI0(double x) {
 
 }  // namespace
 
-Resampler::Resampler(double inRate, double outRate, int channels)
-    : channels_(channels < 1 ? 1 : channels),
-      half_(kBaseHalf),
+Resampler::Resampler(double inRate, double outRate)
+    : half_(kBaseHalf),
       taps_(0),
       step_(inRate / outRate),
       base_(0) {
@@ -61,14 +60,14 @@ Resampler::Resampler(double inRate, double outRate, int channels)
 
     // Zero history for the samples before the first input (taps reach 2*half_ - 1 frames back).
     base_ = -2 * static_cast<int64_t>(half_);
-    buf_.assign(static_cast<size_t>(2 * half_) * static_cast<size_t>(channels_), 0.0f);
+    buf_.assign(static_cast<size_t>(2 * half_) * kChannels, 0.0f);
     // The most the history holds when fed one frame at a time, so that never reallocates (the
     // engine on the audio thread).
-    buf_.reserve(static_cast<size_t>(2 * half_ + 1) * static_cast<size_t>(channels_));
+    buf_.reserve(static_cast<size_t>(2 * half_ + 1) * kChannels);
 }
 
 void Resampler::process(const int16_t* in, size_t inFrames, std::vector<float>& out) {
-    const size_t nch = static_cast<size_t>(channels_);
+    constexpr size_t nch = kChannels;
     for (size_t i = 0; i < inFrames * nch; ++i) buf_.push_back(static_cast<float>(in[i]) / 32768.0f);
     inCount_ += inFrames;
 
@@ -88,15 +87,18 @@ void Resampler::process(const int16_t* in, size_t inFrames, std::vector<float>& 
         const float* x = &buf_[static_cast<size_t>(first - base_) * nch];
         const float* c0 = &table_[static_cast<size_t>(p) * taps];
         const float* c1 = c0 + taps;
-        for (size_t ch = 0; ch < nch; ++ch) {
-            double a0 = 0.0, a1 = 0.0;
-            for (size_t j = 0; j < taps; ++j) {
+        // Channels inside, taps outside: the four channels' sums are independent, so the compiler runs them side by
+        // side, and each adds its taps in the same order as before.
+        double a0[nch] = {}, a1[nch] = {};
+        for (size_t j = 0; j < taps; ++j) {
+            const double k0 = static_cast<double>(c0[j]), k1 = static_cast<double>(c1[j]);
+            for (size_t ch = 0; ch < nch; ++ch) {
                 const double s = static_cast<double>(x[j * nch + ch]);
-                a0 += s * static_cast<double>(c0[j]);
-                a1 += s * static_cast<double>(c1[j]);
+                a0[ch] += s * k0;
+                a1[ch] += s * k1;
             }
-            out.push_back(static_cast<float>(a0 + w * (a1 - a0)));
         }
+        for (size_t ch = 0; ch < nch; ++ch) out.push_back(static_cast<float>(a0[ch] + w * (a1[ch] - a0[ch])));
         ++outCount_;
     }
 
