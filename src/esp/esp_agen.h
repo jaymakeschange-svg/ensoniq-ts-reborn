@@ -33,6 +33,8 @@ struct Agen {
 
     uint32_t unit() const;  // DBASE decrement and address LSB weight: MEMSIZ + 1
     int shift() const;      // position of the address LSB: trailing 1 bits of MEMSIZ
+    mutable uint32_t shiftOf = 0;  // DECISION E35: the MEMSIZ shiftBits was counted for
+    mutable int shiftBits = 0;
 
     // Word address (RAM or I/O) for an access with the given 24-bit offset GPR value.
     uint32_t physical(RamOp op, uint32_t offset24) const;

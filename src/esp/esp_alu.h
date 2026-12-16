@@ -9,8 +9,10 @@ enum class Op : uint8_t {
 };
 
 // CCR flags. CCR/CMR bit layout: N 23, C 22, V 21, LT 20, Z 19 (CMR only: NOT 18).
+// DECISION E35: one byte, because step() copies them twice.
 struct Flags {
-    bool n = false, c = false, v = false, lt = false, z = false;
+    bool n : 1, c : 1, v : 1, lt : 1, z : 1;
+    Flags() : n(false), c(false), v(false), lt(false), z(false) {}
 };
 
 struct AluResult {

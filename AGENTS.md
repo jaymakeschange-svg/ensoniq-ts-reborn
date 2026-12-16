@@ -76,6 +76,9 @@ cmake --build build-mac-app --target TSReborn_Standalone TSReborn_VST3 TSReborn_
 On Windows the Standalone has ASIO (A143): the SDK from `TSR_ASIO_SDK_DIR` (default `C:/programs/asiosdk/ASIOSDK`), else `misc/ASIOSDK` in the repository (ignored), or
 downloaded from Steinberg at configure; `-DTSR_ASIO=OFF` leaves it out, and `tools\dist.ps1` requires it.
 
+Release builds use link-time optimisation for everything but JUCE and the app's own code (A148); `-DENS_LTO=OFF` turns
+it off, for instance to profile by function.
+
 ```powershell
 # Release folder (Plan 6, A126): builds in build-dist and writes "dist\TS Reborn-<version>" with the eight ROMs
 powershell -ExecutionPolicy Bypass -File tools\dist.ps1 [-RomFolder <folder>] [-JuceSource <JUCE checkout>]
@@ -137,6 +140,7 @@ as "user to run", not claimed as passed.
   A new behaviour choice gets a new entry, not just a comment.
 - `docs/ts-hardware-interface.md` (from Plan 3): what is known about the TS hardware and how it was
   found.
+- `docs/performance.md`: where the CPU time goes, how it was measured, and the ideas left for the ESP.
 - `docs/design/`: one design per stage. `docs/superpowers/plans/`: the implementation plans.
 - `docs/verification-planN.md`: the closing check of each plan (toolchains, hashes, manual checks,
   what is left open). Treat old plans and reports as history; correct live docs instead.

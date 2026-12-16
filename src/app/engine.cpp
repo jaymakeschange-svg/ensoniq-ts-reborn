@@ -46,7 +46,7 @@ void Engine::prepare(double outRate, int maxBlock) {
     }
     outRate_ = outRate;
     maxBlock_ = std::max(1, maxBlock);
-    rs_ = std::make_unique<Resampler>(kFrameHz, outRate, static_cast<int>(kChannels));  // DECISION A100
+    rs_ = std::make_unique<Resampler>(kFrameHz, outRate);  // DECISION A100
     // The machine is fed one frame at a time, so out_ never holds more than a piece plus the
     // frames one input frame completes: reserved here, appending never reallocates.
     const auto perFrame = static_cast<size_t>(std::ceil(outRate / kFrameHz)) + 1;

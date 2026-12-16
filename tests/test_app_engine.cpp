@@ -108,7 +108,7 @@ TEST(engine_matches_machine_and_resampler) {
     if (!e) return;
     auto m = loadTs();
     if (!m) return;
-    app::Resampler rs(app::kFrameHz, 48000, 4);
+    app::Resampler rs(app::kFrameHz, 48000);
     std::vector<float> ref;
     ref.reserve(4 * 48100);
     while (ref.size() < 4 * 48000) {

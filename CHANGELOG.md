@@ -4,6 +4,13 @@ What changed in each release of TS Reborn. Issue numbers are on
 [GitHub](https://github.com/rommix0/ensoniq-ts-reborn/issues); the letter-and-number ids (A137, T31) are entries in
 [docs/decisions.md](docs/decisions.md).
 
+## Unreleased
+
+### Changed
+
+- **Less CPU**: the emulation takes about 30% less processor time, idle and playing, with the same output to the last
+  bit. (#16, A148, E35)
+
 ## 1.1.2 (2026-12-13)
 
 ### Added

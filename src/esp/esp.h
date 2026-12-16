@@ -5,6 +5,7 @@
 
 #include "esp/esp_agen.h"
 #include "esp/esp_alu.h"
+#include "esp/esp_isa.h"
 #include "esp/esp_mac.h"
 
 namespace ens {
@@ -105,6 +106,7 @@ private:
     EspBus& bus_;
     uint32_t gpr_[192];
     uint64_t instr_[kProgramSize];
+    esp::Instr decoded_[kProgramSize];  // DECISION E35: instr_ decoded, kept in step by setInstr and reset
     uint16_t ser_[8];  // index = address - 234: SER0R, SER0L, ..., SER3R, SER3L
     uint32_t dil_ = 0, sigreg_ = 0, cmr_ = 0;
     esp::Flags ccr_;

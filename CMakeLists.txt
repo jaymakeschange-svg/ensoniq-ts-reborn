@@ -22,6 +22,19 @@ if(ENS_BUILD_APP)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # the static cores link into the VST3 (Linux .so, macOS .dylib)
 endif()
 
+# DECISION A148: link-time optimisation of the chip cores, the machine and the engine in Release builds (the cores are
+# separate libraries that call each other for every emulated step). Not JUCE: app/CMakeLists.txt turns it off.
+option(ENS_LTO "Link-time optimisation in Release builds" ON)
+if(ENS_LTO)
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT ens_lto_ok OUTPUT ens_lto_why LANGUAGES CXX)
+  if(ens_lto_ok)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+  else()
+    message(WARNING "ENS_LTO: not supported by this toolchain, off: ${ens_lto_why}")
+  endif()
+endif()
+
 enable_testing()
 
 # Header-only helpers shared by every chip core: #include "common/bits.h"
