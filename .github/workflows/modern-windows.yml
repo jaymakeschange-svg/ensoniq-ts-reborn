@@ -1,0 +1,32 @@
+# TS Reborn Modern: the Windows VST3 and standalone, built on GitHub's Windows runners with Visual Studio, as
+# tools\dist.ps1 builds TS Reborn (static runtime, ASIO in the standalone). No ROMs are built in or shipped: the
+# panel uses the ROM folder TS Reborn uses, or the ROMs inside TS Reborn.vst3 next to it.
+name: TS Reborn Modern (Windows)
+on:
+  push:
+    branches: [modern-panel]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DENS_BUILD_APP=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DTSR_ASIO=ON
+      - name: Build
+        run: cmake --build build --config Release --target TSRebornModern_VST3 TSRebornModern_Standalone --parallel
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "dist/TS Reborn Modern"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item -Recurse "build/app/TSRebornModern_artefacts/Release/VST3/TS Reborn Modern.vst3" $out
+          Copy-Item "build/app/TSRebornModern_artefacts/Release/Standalone/TS Reborn Modern.exe" $out
+          Copy-Item LICENSE "$out/LICENSE.txt"
+          Copy-Item app/resources/modern/OFL-Roboto.txt "$out/OFL-Roboto.txt"
+          Copy-Item app/resources/fonts/OFL.txt "$out/OFL-EnsoniqVFD.txt"
+          Copy-Item docs/modern-panel.md "$out/README.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TS-Reborn-Modern-Windows
+          path: dist

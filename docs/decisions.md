@@ -1343,3 +1343,10 @@ Plan 4's engine and app (TS Reborn). Where a KS-32 Reborn decision is carried ov
 - Evidence: issue #16 (a user finds the CPU load high). MSVC, `tsemu bench`: x3.84 before, x4.60 with it alone; GCC x4.6 and x6.6. Hashes unchanged on the three toolchains; the app checks pass on Windows and Linux, the built VST3 included.
 - Confidence: High on Windows and Linux; not built on a Mac.
 - Status: `# DECISION A148` in `CMakeLists.txt` and `app/CMakeLists.txt`. User to run: the CPU load in a DAW, and a build on a Mac.
+
+## A149: TS Reborn Modern, a second plugin with a modern panel
+- Options: (a) a second editor inside TS Reborn, chosen by a setting; (b) a plugin of its own, "TS Reborn Modern", built from the same sources with `TSR_MODERN` (its own plugin code `Tsrm` and bundle id), installed next to TS Reborn; (c) a separate program that drives TS Reborn.
+- Choice: (b), the user's choice (16 Dec 2026): the original stays exactly as it is, and projects made with either keep working. The processor gains two hooks only: `createEditor` returns `tsm::ModernEditor` under `TSR_MODERN`, and `copyRam` gives the name reader a copy of the battery RAM. The emulation, the ROMs and the sound are unchanged.
+- Evidence: the panel's layout follows The Usual Suspects' skins and Patch Manager (the user's reference). Sounds and presets are selected through MIDI in with the TS's own bank select and program change bytes (docs/ts-hardware-interface.md, "MIDI"); the names come from the display's bank pages, read once by a second machine that is never heard. Checked against a TS-10's ROMs with `TSRebornModern_Check`: 600 names in about 3.5 s, seven selections across U0, U1, R2, R3 and R4 landing on the sound asked for.
+- Confidence: High for the selections checked; the TS-12 and sampled sounds (S8, S9) not checked.
+- Status: `// DECISION A149` in `TsProcessor::createEditor`. Guide: docs/modern-panel.md. User to run: the panel in a DAW on Windows.

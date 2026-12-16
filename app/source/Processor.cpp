@@ -7,6 +7,9 @@
 
 #include "MemoryFile.h"
 #include "PanelEditor.h"
+#if TSR_MODERN
+#include "modern/ModernEditor.h"
+#endif
 #include "RomFolder.h"
 #include "app/analog_map.h"
 
@@ -1035,6 +1038,17 @@ bool TsProcessor::copyToSharedMemory(juce::String& err) {
     return true;
 }
 
+// TS Reborn Modern: the same processor with the modern editor (source/modern), built as a plugin of its own.
+#if TSR_MODERN
+// DECISION A149: TS Reborn Modern is a second plugin (TSR_MODERN) with its own editor; the emulation is the same
+juce::AudioProcessorEditor* TsProcessor::createEditor() { return new tsm::ModernEditor(*this); }
+#else
 juce::AudioProcessorEditor* TsProcessor::createEditor() { return new PanelEditor(*this); }
+#endif
+
+std::vector<uint8_t> TsProcessor::copyRam() {
+    const std::lock_guard<std::mutex> lock(stateMu_);
+    return ram();
+}
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new TsProcessor(); }

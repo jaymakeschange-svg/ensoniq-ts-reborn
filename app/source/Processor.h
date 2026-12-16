@@ -67,6 +67,8 @@ public:
     void receiveLongMidi(std::vector<uint8_t> bytes);
     // The engine's MIDI-out callback (A133, A145); public for the checks.
     static void addMidiOut(void* self, const uint8_t* data, int size);
+    // TS Reborn Modern: a copy of the running memory (as a state saves it), for the name reader's second machine.
+    std::vector<uint8_t> copyRam();
     // Counts the engines made by restart or ended by stopMachine, so the drive knows its counts belong to a replaced
     // one (A119).
     uint32_t engineGeneration() const { return engineGen_.load(); }

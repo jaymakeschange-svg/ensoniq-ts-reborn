@@ -140,3 +140,56 @@ target_link_libraries(TSReborn_AppTests
   PRIVATE ens_app TSReborn_Art juce::juce_audio_utils
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 add_test(NAME app_tests COMMAND TSReborn_AppTests)
+
+# ------------------------------------------------------------------------------------------------ TS Reborn Modern
+# The same processor and emulation with the modern editor (source/modern): a plugin of its own, installed next to TS
+# Reborn (its own name, plugin code and bundle id), sharing its settings folder and ROM folder. TSR_MODERN switches
+# createEditor to tsm::ModernEditor; nothing else differs. The labels' font is Roboto (SIL OFL 1.1,
+# resources/modern/OFL-Roboto.txt), static weights cut from the variable font The Usual Suspects ship.
+juce_add_binary_data(TSRebornModern_Fonts HEADER_NAME TsmFonts.h NAMESPACE TsmFonts
+  SOURCES resources/modern/RobotoUIRegular.ttf resources/modern/RobotoUISemiBold.ttf resources/modern/RobotoUIBold.ttf)
+set(TSM_SOURCES source/modern/ModernLook.cpp source/modern/TsLibrary.cpp source/modern/NameScanner.cpp
+  source/modern/PatchManager.cpp source/modern/ModernEditor.cpp)
+juce_add_plugin(TSRebornModern
+  PRODUCT_NAME "TS Reborn Modern"
+  VERSION 1.2.0
+  BUNDLE_ID com.tsreborn.tsrebornmodern
+  COMPANY_NAME "Anthony C. Bartman"
+  COMPANY_COPYRIGHT "TS Reborn: Copyright (C) 2026 Anthony C. Bartman, AGPL-3.0. Modern panel: a modified version. Ensoniq, TS-10, TS-12 and the Ensoniq ROMs belong to their owners."
+  COMPANY_WEBSITE "https://github.com/rommix0/ensoniq-ts-reborn"
+  PLUGIN_MANUFACTURER_CODE Tsre
+  PLUGIN_CODE Tsrm
+  FORMATS ${TSR_FORMATS}
+  IS_SYNTH TRUE
+  NEEDS_MIDI_INPUT TRUE
+  NEEDS_MIDI_OUTPUT TRUE
+  ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resources/AppIcon.png")
+target_sources(TSRebornModern PRIVATE ${TSR_SOURCES} ${TSM_SOURCES} source/StandaloneApp.cpp)
+target_compile_definitions(TSRebornModern PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
+  JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1 TSR_MODERN=1 ${TSR_ASIO_DEFS})
+if(TSR_ASIO_INCLUDE)
+  target_include_directories(TSRebornModern PRIVATE "${TSR_ASIO_INCLUDE}")
+endif()
+target_link_libraries(TSRebornModern
+  PRIVATE ens_app TSReborn_Art TSRebornModern_Fonts juce::juce_audio_utils
+  PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+# The preview: the modern editor painted to PNG files with sample data and no ROMs (tools/modern_preview.cpp).
+option(TSR_MODERN_PREVIEW "Build the modern panel's preview tool" OFF)
+if(TSR_MODERN_PREVIEW)
+  juce_add_console_app(TSRebornModern_Preview PRODUCT_NAME "TSRebornModern_Preview" VERSION 1.2.0)
+  target_sources(TSRebornModern_Preview PRIVATE tools/modern_preview.cpp ${TSR_SOURCES} ${TSM_SOURCES})
+  target_compile_definitions(TSRebornModern_Preview PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JucePlugin_Name="TS Reborn Modern" JucePlugin_Build_Standalone=0 TSR_MODERN=1)
+  target_link_libraries(TSRebornModern_Preview
+    PRIVATE ens_app TSReborn_Art TSRebornModern_Fonts juce::juce_audio_utils
+    PUBLIC juce::juce_recommended_config_flags)
+  # Checks against the real firmware: the name reader, library selections through MIDI in (tools/modern_check.cpp).
+  juce_add_console_app(TSRebornModern_Check PRODUCT_NAME "TSRebornModern_Check" VERSION 1.2.0)
+  target_sources(TSRebornModern_Check PRIVATE tools/modern_check.cpp ${TSR_SOURCES} ${TSM_SOURCES})
+  target_compile_definitions(TSRebornModern_Check PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+    JucePlugin_Name="TS Reborn Modern" JucePlugin_Build_Standalone=0 TSR_MODERN=1)
+  target_link_libraries(TSRebornModern_Check
+    PRIVATE ens_app TSReborn_Art TSRebornModern_Fonts juce::juce_audio_utils
+    PUBLIC juce::juce_recommended_config_flags)
+endif()
