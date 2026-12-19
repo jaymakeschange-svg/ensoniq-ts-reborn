@@ -25,8 +25,9 @@ plugin of its own ("TS Reborn Modern", VST3 and standalone), installed next to T
 - **Patches:** the patch manager. Data sources (all, recently used, each BankSet's sounds and presets), categories and
   tags with their counts, and the patches as a list with an info panel or as a grid of six a row (one bank page a row).
   A click loads at once; a double click or Enter loads and goes back; the arrow keys step and load. Imported program
-  and preset files are auditioned through the TS's own SysEx receiver: the panel enables SYS-EX when needed, sends one
-  patch to the matching edit buffer, and returns to a playable page. The selected file patch stays highlighted instead
+  and preset files are auditioned through the TS's own SysEx receiver: the panel recognises SYS-EX / MIDI:SYSEX
+  labels, enables the receiver when needed (including when Data Entry is at minimum), sends one patch to the matching
+  edit buffer, and returns to a playable page. The selected file patch stays highlighted instead
   of snapping back to a numbered ROM/RAM entry. Right-click a patch to set its category or tags. The star is Favourites.
 - **Original panel:** the TS Reborn panel, one click away; its settings window and disk drive menu are used as they are.
 - **Keys:** Ctrl+P (or Ctrl+L) opens the patch manager; the left and right arrows step through the sounds.
