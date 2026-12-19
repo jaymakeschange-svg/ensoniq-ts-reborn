@@ -53,39 +53,51 @@ void checkPatchFileRoundTrips() {
     tsm::FilePatch program;
     program.kind = tsm::PatchKind::Program;
     program.data.assign(tsm::kProgDec, 0);
+    program.data[0] = 0xA7;  // non-zero high nibble: catches the old zero-nibble substitution bug
     program.data[tsm::kNameOff] = 'T';
     program.data[tsm::kNameOff + 1] = 'E';
     program.data[tsm::kNameOff + 2] = 'S';
     program.data[tsm::kNameOff + 3] = 'T';
     const auto programBytes = tsm::singleDump(program, 0);
+    check(programBytes.size() == size_t(tsm::kSingleDumpHeader + tsm::kProgRaw + 1) &&
+              programBytes[5] == uint8_t(tsm::DumpType::ProgramSingle) &&
+              programBytes[tsm::kSingleDumpHeader] == 0x0A && programBytes[tsm::kSingleDumpHeader + 1] == 0x07,
+          "single program uses the six-byte TS header and preserves its first data nibble");
     const auto programRead = tsm::readSysex(programBytes);
     check(programRead.size() == 1 && programRead[0].type == tsm::DumpType::ProgramSingle &&
               programRead[0].patches.size() == 1 && programRead[0].patches[0].data == program.data,
-          "single program dump encodes and reads back the edit-buffer record");
+          "single program dump round-trips a non-zero first byte exactly");
 
     tsm::FilePatch preset;
     preset.kind = tsm::PatchKind::Preset;
     preset.data.assign(tsm::kPresetDec, 0);
+    preset.data[0] = 0xB6;  // real preset track data can have any high nibble here
     preset.data[tsm::kPresetNameOff] = 'P';
     preset.data[tsm::kPresetNameOff + 1] = 'S';
     preset.data[tsm::kPresetNameOff + 2] = 'T';
     const auto presetBytes = tsm::singleDump(preset, 0);
+    check(presetBytes.size() == size_t(tsm::kSingleDumpHeader + tsm::kPresetRaw + 1) &&
+              presetBytes[5] == uint8_t(tsm::DumpType::PresetSingle) &&
+              presetBytes[tsm::kSingleDumpHeader] == 0x0B && presetBytes[tsm::kSingleDumpHeader + 1] == 0x06,
+          "single preset uses the six-byte TS header and preserves its first data nibble");
     const auto presetRead = tsm::readSysex(presetBytes);
     check(presetRead.size() == 1 && presetRead[0].type == tsm::DumpType::PresetSingle &&
               presetRead[0].patches.size() == 1 && presetRead[0].patches[0].data == preset.data,
-          "single preset type 05 encodes and reads back the edit-buffer record");
+          "single preset type 05 round-trips a non-zero first byte exactly");
 
     const auto programBankBytes = tsm::bankDump(std::vector<tsm::FilePatch>{program}, tsm::PatchKind::Program, 0);
     const auto programBankRead = tsm::readSysex(programBankBytes);
     check(programBankRead.size() == 1 && programBankRead[0].type == tsm::DumpType::ProgramBank &&
-              programBankRead[0].patches.size() == tsm::kBankSlots,
-          "program BankSet type 04 is still readable");
+              programBankRead[0].arg == 0 && programBankRead[0].patches.size() == tsm::kBankSlots &&
+              programBankRead[0].patches[0].data == program.data,
+          "program BankSet type 04 retains its BankSet byte and complete records");
 
     const auto presetBankBytes = tsm::bankDump(std::vector<tsm::FilePatch>{preset}, tsm::PatchKind::Preset, 0);
     const auto presetBankRead = tsm::readSysex(presetBankBytes);
     check(presetBankRead.size() == 1 && presetBankRead[0].type == tsm::DumpType::PresetBank &&
-              presetBankRead[0].patches.size() == tsm::kBankSlots,
-          "preset BankSet type 06 is readable");
+              presetBankRead[0].arg == 0 && presetBankRead[0].patches.size() == tsm::kBankSlots &&
+              presetBankRead[0].patches[0].data == preset.data,
+          "preset BankSet type 06 retains its BankSet byte and complete records");
 }
 
 void write(juce::Component& c, const juce::File& file) {
