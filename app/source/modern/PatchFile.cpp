@@ -112,10 +112,11 @@ std::string trimName(const std::string& s) {
 }
 
 std::string recordName(const std::vector<uint8_t>& record) {
-    if (record.size() < size_t(kNameOff) + kNameLen) return {};
+    const size_t offset = record.size() == size_t(kPresetDec) ? size_t(kPresetNameOff) : size_t(kNameOff);
+    if (record.size() < offset + kNameLen) return {};
     std::string s;
     for (int i = 0; i < kNameLen; ++i) {
-        const uint8_t c = record[size_t(kNameOff) + size_t(i)];
+        const uint8_t c = record[offset + size_t(i)];
         s.push_back(c >= 32 && c < 127 ? char(c) : ' ');
     }
     return s;
