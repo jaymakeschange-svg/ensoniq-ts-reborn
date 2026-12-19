@@ -27,7 +27,8 @@ juce::String panelText(const ens::ts::PanelState& panel) {
 }
 
 bool isEditBufferPage(const juce::String& text) {
-    return text.containsIgnoreCase("WRITE EDIT") || text.containsIgnoreCase("PRESET EDITED");
+    return text.containsIgnoreCase("WRITE EDIT") || text.containsIgnoreCase("PRESET EDITED") ||
+           text.containsIgnoreCase("*EDITED*");
 }
 
 int exitSoftKey(const ens::ts::PanelState& panel) {
@@ -1415,6 +1416,7 @@ void ModernEditor::load(int index) {
                 fileLoadUpAttempts_ = 0;
                 fileLoadWaitTicks_ = 0;
                 fileLoadDeadline_ = 0;
+                fileLoadEarliestCheck_ = 0;
                 shownPending_ = -1;
                 fileLoadStage_ = FileLoadStage::EnableSysEx;
                 content_->patches.setStatus("Preparing the TS to load " + fileLoadName_ + "...", true);
@@ -1506,12 +1508,25 @@ void ModernEditor::advanceFileLoad() {
             auditionedProgramSeq_ = snap_.programSeq;
             proc_.receiveLongMidi(std::move(fileLoadBytes_));
             fileLoadDeadline_ = now + 10000;
+            fileLoadEarliestCheck_ = now + 400;
             fileLoadStage_ = FileLoadStage::WaitForEdit;
             content_->patches.setStatus("Loading " + fileLoadName_ + " into the TS edit buffer...", true);
             return;
 
         case FileLoadStage::WaitForEdit:
-            if (isEditBufferPage(display) && engine_->midiWaiting() == 0) {
+            if (fileLoadPreset_ && now >= fileLoadEarliestCheck_ && engine_->midiWaiting() == 0) {
+                // A preset dump populates the preset edit buffer. The TS marks it *EDITED* on the Presets
+                // page, where it is immediately playable; unlike a program it does not enter WRITE EDIT PROGRAM.
+                if (display.containsIgnoreCase("NAK") || display.containsIgnoreCase("ERROR")) {
+                    failFileLoad("the TS reported an error while receiving the preset.");
+                    return;
+                }
+                fileLoadStage_ = FileLoadStage::Idle;
+                fileLoadBytes_.clear();
+                content_->patches.setStatus(fileLoadName_ + " loaded into the preset edit buffer and ready to play.", false);
+                return;
+            }
+            if (isEditBufferPage(display) && engine_->midiWaiting() == 0 && !fileLoadPreset_) {
                 const int exitKey = exitSoftKey(snap_.panel);
                 if (exitKey < 0) {
                     failFileLoad("the TS accepted the dump, but its EXIT soft key could not be identified.");
