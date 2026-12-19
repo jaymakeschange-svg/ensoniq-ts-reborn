@@ -22,8 +22,8 @@ enum class DumpType : uint8_t {
     Command = 0x00,       // the 9-byte command messages (e.g. F0 0F 07 00 00 00 00 07 F7): not a patch
     ProgramBank = 0x04,   // 60 programs, confirmed from the user's files
     ProgramSingle = 0x03, // one program, confirmed on the firmware 19 Dec (A151)
-    PresetBank = 0xF1,    // 60 presets, 14,168 bytes (A136)
-    PresetSingle = 0xF2,
+    PresetSingle = 0x05, // one preset, defined by the TS-10/TS-12 MIDI SysEx specification v2.0
+    PresetBank = 0x06,   // 60 presets, 14,168 bytes; the User BankSet follows the header
     Sequence = 0xF3,      // sequencer dumps: listed, never a patch
 };
 
@@ -67,11 +67,12 @@ std::vector<uint8_t> sysexFromMidiFile(const std::vector<uint8_t>& file, std::st
 std::vector<Dump> readPatchFile(const std::vector<uint8_t>& file, const std::string& name, std::string& err);
 
 // The bytes that load one patch into the TS: its record re-encoded behind the right header. `arg` is the header's
-// 7th byte. Empty when the type for that kind is not settled yet (a single preset, A151).
-// DECISION A151: a single program dump is F0 0F 07 00 00 03 <arg>, then the record's nibbles WITHOUT the first one,
+// 7th byte. Empty only when the patch record does not match the selected message type.
+// DECISION A151: a single program dump is F0 0F 07 00 00 03 00, then the record's nibbles WITHOUT the first one,
 // then F7: 1,239 bytes for a 616-byte record. That is how the TS itself sends CURRENT-PROGRAM, captured off the
 // firmware and compared byte for byte with the same program in a bank dump. Received with SYS-EX=ON it lands in the
-// edit buffer and the TS shows WRITE EDIT PROGRAM with the patch's name.
+// edit buffer. The official TS-10/TS-12 MIDI SysEx specification v2.0 defines single presets as type 05 and preset
+// BankSets as type 06; the same record framing is used for auditioning a single preset.
 std::vector<uint8_t> singleDump(const FilePatch& p, uint8_t arg = 0);
 // A whole bank message from 60 records, for export and for the bank fallback.
 std::vector<uint8_t> bankDump(const std::vector<FilePatch>& patches, PatchKind kind, uint8_t bankSet);
