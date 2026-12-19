@@ -108,7 +108,7 @@ private:
     juce::String fileLoadName_;
     bool fileLoadPreset_ = false;
     int fileLoadUpAttempts_ = 0, fileLoadWaitTicks_ = 0;
-    juce::uint32 fileLoadDeadline_ = 0;
+    juce::uint32 fileLoadDeadline_ = 0, fileLoadEarliestCheck_ = 0;
     juce::uint32 pendingUntil_ = 0;
     int ticks_ = 0;
     Page page_ = Page::Play, lastPage_ = Page::Play;
