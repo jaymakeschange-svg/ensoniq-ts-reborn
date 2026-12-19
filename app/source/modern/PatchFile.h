@@ -23,7 +23,7 @@ enum class DumpType : uint8_t {
     Unknown = 0xFF,
     Command = 0x00,       // the 9-byte command messages (e.g. F0 0F 07 00 00 00 00 07 F7): not a patch
     ProgramBank = 0x04,   // 60 programs, confirmed from the user's files
-    ProgramSingle = 0x03, // one program, confirmed on the firmware 19 Dec (A151)
+    ProgramSingle = 0x03, // one program; single message types and framing are defined in the v2.0 specification
     PresetSingle = 0x05, // one preset, defined by the TS-10/TS-12 MIDI SysEx specification v2.0
     PresetBank = 0x06,   // 60 presets, 14,168 bytes; the User BankSet follows the header
     Sequence = 0xF3,      // sequencer dumps: listed, never a patch
