@@ -1,6 +1,7 @@
 #include "ModernEditor.h"
 
 #include <cstring>
+#include <utility>
 
 #include "../AppSettings.h"
 #include "../PanelEditor.h"
@@ -1446,6 +1447,7 @@ void ModernEditor::queueButtonClick(Button b) {
 }
 
 void ModernEditor::failFileLoad(const juce::String& reason) {
+    auditionedFile_ = -1;
     fileLoadStage_ = FileLoadStage::Idle;
     fileLoadBytes_.clear();
     steps_.clear();
