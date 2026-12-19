@@ -83,6 +83,9 @@ private:
     void updateScan();
     void layoutPanel();
     void refreshAll();
+    void queueButtonClick(ens::ts::Button b);
+    void advanceFileLoad();
+    void failFileLoad(const juce::String& reason);
 
     TsProcessor& proc_;
     ModernLook look_;
@@ -94,6 +97,16 @@ private:
     std::deque<ens::app::Event> steps_;  // timed sequences: one event a timer tick (dialBankSet)
     bool blinkOn_ = true, previewing_ = false;
     int current_ = -1, shownPending_ = -1;
+    // File patches live in the TS edit buffer rather than one of its numbered ROM/RAM slots.
+    int auditionedFile_ = -1;
+    uint32_t auditionedProgramSeq_ = 0;
+    enum class FileLoadStage { Idle, EnableSysEx, CheckSysEx, ReturnToPlay, WaitForEdit, WaitForExit };
+    FileLoadStage fileLoadStage_ = FileLoadStage::Idle;
+    std::vector<uint8_t> fileLoadBytes_;
+    juce::String fileLoadName_;
+    bool fileLoadPreset_ = false;
+    int fileLoadUpAttempts_ = 0, fileLoadWaitTicks_ = 0;
+    juce::uint32 fileLoadDeadline_ = 0;
     juce::uint32 pendingUntil_ = 0;
     int ticks_ = 0;
     Page page_ = Page::Play, lastPage_ = Page::Play;
