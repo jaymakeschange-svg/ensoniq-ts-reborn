@@ -1365,3 +1365,13 @@ Plan 4's engine and app (TS Reborn). Where a KS-32 Reborn decision is carried ov
 - Fix: singleDump now writes the six-byte head and every record nibble. readSysex distinguishes single and BankSet prefixes; BankSet arguments remain intact. The patch checks now use non-zero first bytes (program A7, preset B6) and assert the wire-level header, first nibble, exact record round trip, and the BankSet argument/records.
 - Confidence: High for packet construction and parser behavior against the published packet framing and record layouts; still requires a live TS-10/TS-12 ROM or hardware audition to verify the receiving firmware and repeated loading in the complete plugin.
 - Status: fixed on fix/modern-patch-audition; Windows CI is the next build gate.
+
+
+## A156: MIDI Control SysEx setting recognition and navigation
+- Finding (19 Dec 2026): the audition state machine matched only the literal string `SYS-EX=`. The running panel can render the same parameter as `MIDI:SYSEX OLD`, so the loader did not recognize the page/value and never progressed its automatic setup. This matches the display reported during the user's failed load.
+- A second navigation condition: the TS ignores Up/Down changes when the Data Entry input is at raw zero (T8). The imported-patch workflow previously sent Up without guarding that input, so it could fail even when the page/value was recognized.
+- Fix: parse the mode following either `SYS-EX` or `SYSEX`, including `OFF`, `ON` and `OLD`; only proceed when the displayed value is `ON`; allow up to two Up steps from `OLD`; and temporarily move the host Data Entry parameter to a non-zero midpoint only when it is at its minimum, restoring the original value after the panel leaves MIDI Control. A failed transfer also queues a return to the correct Play page before restoring the parameter.
+- Manual note: the TS-10 Musician's Manual says `OLD` accepts both pre-2.0 and post-2.0 SysEx formats, while `ON` accepts post-2.0. The automation still normalizes to `ON` because that is the mode the user reports as working with these imported patches; an unexpected failure in `OLD` mode remains a separate firmware-behavior question.
+- Tests: added parser checks for `MIDI:SYSEX OLD`, `SYS-EX=OFF`, `SYS-EX=ON`, a row containing `SEND-PARAMS=ON`, and unrelated MIDI Control pages. Live ROM-backed repetition is still required.
+- Confidence: High for the display-string mismatch and the raw-zero Up/Down restriction; medium for the inferred Up-cycle order from `OLD` to `ON` until confirmed against the exact ROM image.
+- Status: implemented on `fix/modern-patch-audition`; Windows build and checks pending.
