@@ -12,7 +12,7 @@ namespace tsm {
 // DECISION A149: a TS sysex dump is F0 0F 07 00 00 <type> <arg> then the data as nibble pairs, high nibble first,
 // then F7: a 7-byte header and a one-byte terminator. A program bank is 73,928 bytes (60 x 1,232 raw = 616 decoded);
 // the 11-character name sits at offset 552 of the decoded record, space-centred as the display shows it.
-inline constexpr int kHeader = 7, kProgRaw = 1232, kProgDec = 616, kNameOff = 552, kNameLen = 11;
+inline constexpr int kDumpHeader = 7, kProgRaw = 1232, kProgDec = 616, kNameOff = 552, kNameLen = 11;
 inline constexpr int kPresetRaw = 236, kPresetDec = 118;  // from the 14,168-byte preset bank (A136); arg unconfirmed
 inline constexpr int kBankSlots = 60;
 inline constexpr uint8_t kManuEnsoniq = 0x0F, kDevTs = 0x07;

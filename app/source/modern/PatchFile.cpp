@@ -17,7 +17,7 @@ bool isTsHeader(const std::vector<uint8_t>& f, size_t at, size_t size) {
 // probe (A151) can confirm the rest without changing the readers.
 DumpType classify(const std::vector<uint8_t>& f, size_t at, size_t size, uint8_t& arg) {
     arg = size >= 7 ? f[at + 6] : 0;
-    const size_t payload = size - kHeader - 1;  // between the header and F7
+    const size_t payload = size - kDumpHeader - 1;  // between the header and F7
     if (size <= 16) return DumpType::Command;
     if (payload == size_t(kBankSlots) * kProgRaw) return DumpType::ProgramBank;
     if (payload == size_t(kBankSlots) * kPresetRaw) return DumpType::PresetBank;
@@ -31,7 +31,7 @@ void cutPatches(const std::vector<uint8_t>& f, size_t at, Dump& d) {
     const int raw = preset ? kPresetRaw : kProgRaw;
     const bool bank = d.type == DumpType::ProgramBank || d.type == DumpType::PresetBank;
     const int count = bank ? kBankSlots : 1;
-    const uint8_t* body = f.data() + at + kHeader;
+    const uint8_t* body = f.data() + at + kDumpHeader;
     for (int i = 0; i < count; ++i) {
         FilePatch p;
         p.kind = preset ? PatchKind::Preset : PatchKind::Program;
