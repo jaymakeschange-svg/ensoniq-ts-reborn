@@ -76,7 +76,8 @@ jobs:
             throw "Executable version '$productVersion' does not match source version '$version'."
           }
 
-          $vswhere = Join-Path \${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+          $vswhere = Join-Path $programFilesX86 'Microsoft Visual Studio\Installer\vswhere.exe'
           if (-not (Test-Path $vswhere)) { throw 'Visual Studio vswhere.exe was not found.' }
           $vsPath = (& $vswhere -latest -products '*' -property installationPath).Trim()
           if (-not $vsPath) { throw 'Visual Studio 2022 installation was not found.' }
