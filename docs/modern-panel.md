@@ -24,17 +24,22 @@ plugin of its own ("TS Reborn Modern", VST3 and standalone), installed next to T
 - **Program, Track, Songs, System:** every page button of the TS, one click each.
 - **Patches:** the patch manager. Data sources (all, recently used, each BankSet's sounds and presets), categories and
   tags with their counts, and the patches as a list with an info panel or as a grid of six a row (one bank page a row).
-  A click loads at once; a double click or Enter loads and goes back; the arrow keys step and load. Right-click a patch
-  to set its category or its tags. The star is the Favourites tag.
+  A click loads at once; a double click or Enter loads and goes back; the arrow keys step and load. Imported program
+  and preset files are auditioned through the TS's own SysEx receiver: the panel recognises SYS-EX / MIDI:SYSEX
+  labels, enables the receiver when needed (including when Data Entry is at minimum), sends one patch to the matching
+  edit buffer, and returns to a playable page. The selected file patch stays highlighted instead
+  of snapping back to a numbered ROM/RAM entry. Right-click a patch to set its category or tags. The star is Favourites.
 - **Original panel:** the TS Reborn panel, one click away; its settings window and disk drive menu are used as they are.
 - **Keys:** Ctrl+P (or Ctrl+L) opens the patch manager; the left and right arrows step through the sounds.
 
 ## How it works
 
-- **Loading:** a sound or preset is selected through MIDI in with the bytes the TS itself sends for a panel pick: bank
-  select LSB = the BankSet (U0 0, U1 1, R2 2, R3 3, R4 4), then program change 6 x bank + slot for a sound and
-  60 + 6 x bank + slot for a preset (docs/ts-hardware-interface.md, "MIDI"). The TS changes sound at once, as it does
-  from a MIDI controller, and a DAW project keeps it as TS Reborn does (A105).
+- **Loading:** patches in the TS's own memory are selected through MIDI in with the bytes the TS itself sends for a
+  panel pick: bank select LSB = the BankSet (U0 0, U1 1, R2 2, R3 3, R4 4), then program change 6 x bank + slot for a
+  sound and 60 + 6 x bank + slot for a preset. Imported programs and presets are sent as single SysEx dumps to the
+  TS's edit buffers (program type 03, preset type 05); the panel handles SYS-EX=ON and the return to play automatically.
+  The external file remains highlighted because it is not one of the TS's 600 numbered RAM/ROM locations. Project state
+  and ordinary internal program selection remain as TS Reborn does (A105).
 - **Names:** read from the TS's own display. Once the TS has started, a second machine that nobody hears boots from the
   same ROMs and a copy of the running memory, dials each BankSet and steps through its ten bank pages, reading six
   names a page: 600 names in a few seconds. The ROM names are kept; the User RAM names are read again once per session

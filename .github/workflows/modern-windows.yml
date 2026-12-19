@@ -4,7 +4,7 @@
 name: TS Reborn Modern (Windows)
 on:
   push:
-    branches: [modern-panel]
+    branches: [modern-panel, fix/modern-patch-audition]
   workflow_dispatch:
 jobs:
   windows:
@@ -12,9 +12,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -A x64 -DENS_BUILD_APP=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DTSR_ASIO=ON
+        run: cmake -S . -B build -A x64 -DENS_BUILD_APP=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DTSR_ASIO=ON -DTSR_MODERN_PREVIEW=ON
       - name: Build
-        run: cmake --build build --config Release --target TSRebornModern_VST3 TSRebornModern_Standalone --parallel
+        run: cmake --build build --config Release --target TSRebornModern_VST3 TSRebornModern_Standalone TSRebornModern_Check --parallel
+      - name: Check single and bank patch dump round trips
+        shell: pwsh
+        run: |
+          $check = Get-ChildItem -Path build -Filter "TSRebornModern_Check.exe" -Recurse | Select-Object -First 1
+          if (-not $check) { throw "TSRebornModern_Check.exe was not produced" }
+          & $check.FullName --patch-check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package
         shell: pwsh
         run: |
