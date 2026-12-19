@@ -1379,16 +1379,20 @@ void ModernEditor::load(int index) {
             if (const auto* fp = lib_.filePatch(e)) {
                 const auto bytes = singleDump(*fp, e.bankSet);
                 if (bytes.empty()) {
-                    content_->patches.setStatus("Patches from files can be listed and tagged, but not yet loaded: "
-                                                "the TS's single-program dump has still to be confirmed.",
+                    // Only a single preset is left: its type byte is not settled (A151).
+                    content_->patches.setStatus("Presets from files can be listed and tagged, but not loaded yet.",
                                                 false);
                 } else {
                     // The TS takes no SysEx at all while SYS-EX is OFF, and a new memory has it OFF (MIDI Control,
                     // third page). The engine exposes no flag for it, so the status line names it rather than the
                     // load failing silently.
                     proc_.receiveLongMidi(bytes);
-                    content_->patches.setStatus(e.displayName() + " sent. If nothing changes, SYS-EX is OFF "
-                                                "(MIDI Control, third page).",
+                    // DECISION A151: the TS puts a received program in the edit buffer and goes to WRITE EDIT
+                    // PROGRAM, so the panel says what to expect; it takes under half a second, against 24 s for a
+                    // bank. With SYS-EX=OFF, which a new memory has, nothing happens at all.
+                    content_->patches.setStatus(e.displayName() + " sent to the edit buffer. The TS shows WRITE EDIT "
+                                                "PROGRAM; press EXIT to keep playing it. Nothing at all happens "
+                                                "while SYS-EX is OFF (MIDI Control, third page).",
                                                 false);
                 }
             }

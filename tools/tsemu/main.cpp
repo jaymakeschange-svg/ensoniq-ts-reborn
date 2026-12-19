@@ -1,6 +1,6 @@
 // tsemu: runs the emulated TS-10 (OS v3.10 on the 68000 with the DUART and the OTTO/ESP board).
 //   tsemu boot [--roms <dir>] [--ms <n>] [--trace <devs>] [--from <cycle>] [--count <n>] [--last <n>]
-//              [--display-only] [--press <ms>:<name>[+<name>...]]... [--analog <name>=<raw>]... [--ram <file>] [--sqx70] [--simm8] [--ts12]
+//              [--midi-out <file>] [--display-only] [--press <ms>:<name>[+<name>...]]... [--analog <name>=<raw>]... [--ram <file>] [--sqx70] [--simm8] [--ts12]
 //              [--disk <image>] [--save-disk <file>] [--cd <image>]
 // --trace takes a comma list of otto,esp,duart,fdc,iexp,scsi,unmapped,iack; matching bus events are
 // printed as "<cycle> <DEV> <R|W><size> <addr> <value>". --last <n> prints the last n instruction
@@ -79,6 +79,9 @@ struct Options {
     uint32_t last = 0;
     bool displayOnly = false;
     std::vector<std::pair<uint64_t, std::vector<Button>>> presses;  // --press: ms, buttons
+    std::string midiOut;  // --midi-out: every byte the TS put on MIDI out, as a file (a dump is too long to print)
+    std::string midiIn;        // --midi-in <ms>:<file>: those bytes fed into MIDI in, paced like the wire
+    uint64_t midiInAt = 0;
     std::vector<std::pair<Analog, uint16_t>> analog;                  // --analog: input, raw
     std::vector<std::string> positional;                              // render: <in.mid> <out.wav>
     std::string aux;                                                  // render --aux
@@ -330,6 +333,16 @@ int boot(const Options& o) {
 
     const uint64_t target = o.ms * kCpuHz / 1000;
     uint64_t frames = 0;
+    std::deque<uint8_t> rx;  // --midi-in: what is still to be fed
+    if (!o.midiIn.empty()) {
+        std::FILE* f = std::fopen(o.midiIn.c_str(), "rb");
+        if (f == nullptr) fail("could not read " + o.midiIn);
+        uint8_t buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) rx.insert(rx.end(), buf, buf + n);
+        std::fclose(f);
+        std::printf("midi-in: %zu bytes from %s, fed from %llu ms\n", rx.size(), o.midiIn.c_str(),
+                    static_cast<unsigned long long>(o.midiInAt));
+    }
     std::vector<uint8_t> tx[2];  // DUART channels A (MIDI) and B (display link)
     m->onPanelByte = [&tx](uint8_t b) { tx[kPanelChannel].push_back(b); };
     // Button events by ms: (button, down), in insertion order for equal times.
@@ -349,6 +362,14 @@ int boot(const Options& o) {
         m->runFrame(audio);
         cd.serve(*m);
         ++frames;
+        // --midi-in: one byte about every 16 frames, a little slower than the wire's 320 us, so the DUART's
+        // 1024-byte queue (A1) never overruns the way a whole dump pushed at once would.
+        if (!rx.empty() && m->cycles() * 1000 / kCpuHz >= o.midiInAt && frames % 16 == 0) {
+            m->midiIn(rx.front());
+            rx.pop_front();
+            if (rx.empty()) std::printf("%llu midi-in: the last byte went in\n",
+                                        static_cast<unsigned long long>(m->cycles() * 1000 / kCpuHz));
+        }
         for (uint8_t b = 0; m->popMidiOut(b);) tx[kMidiChannel].push_back(b);
         const PanelState& p = m->panel();
         const std::string t = std::to_string(m->cycles() * 1000 / kCpuHz);
@@ -399,6 +420,15 @@ int boot(const Options& o) {
     std::printf("%s\n", duartLast.empty() ? " none" : "");
     std::printf("OTTO active voices: %d\n", m->board().otto().activeVoices());
     std::printf("ESP halted: %s\n", m->board().esp().halted() ? "yes" : "no");
+    if (!o.midiOut.empty()) {
+        if (std::FILE* f = std::fopen(o.midiOut.c_str(), "wb")) {
+            if (!tx[0].empty()) std::fwrite(tx[0].data(), 1, tx[0].size(), f);
+            std::fclose(f);
+            std::printf("MIDI out written to %s (%zu bytes)\n", o.midiOut.c_str(), tx[0].size());
+        } else {
+            std::printf("could not write %s\n", o.midiOut.c_str());
+        }
+    }
     std::printf("DUART A transmitted: %zu bytes\n", tx[0].size());
     if (!tx[0].empty()) printBytes(tx[0]);
     std::printf("DUART B transmitted: %zu bytes\n", tx[1].size());
@@ -517,6 +547,13 @@ int main(int argc, char** argv) {
             else if (a == "--count") o.count = parseNum(a, v);
             else if (a == "--last") o.last = static_cast<uint32_t>(parseNum(a, v, UINT32_MAX));
             else if (a == "--press") o.presses.push_back(parsePress(v));
+            else if (a == "--midi-out") o.midiOut = v;
+            else if (a == "--midi-in") {
+                const auto colon = v.find(':');
+                if (colon == std::string::npos) fail("bad value '" + v + "' for --midi-in (<ms>:<file>)");
+                o.midiInAt = parseNum("--midi-in", v.substr(0, colon));
+                o.midiIn = v.substr(colon + 1);
+            }
             else if (a == "--analog") o.analog.push_back(parseAnalog(v));
             else if (a == "--tail") o.tailMs = static_cast<uint32_t>(parseNum(a, v, UINT32_MAX));
             else if (a == "--aux") o.aux = v;
