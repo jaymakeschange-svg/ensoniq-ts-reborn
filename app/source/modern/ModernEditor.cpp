@@ -1523,13 +1523,15 @@ void ModernEditor::advanceFileLoad() {
                     failFileLoad("the TS reported an error while receiving the preset.");
                     return;
                 }
-                auditionedProgramSeq_ = snap_.programSeq;
-                auditionedSelect_ = snap_.select;
-                auditionedSelectLen_ = snap_.selectLen;
-                fileLoadStage_ = FileLoadStage::Idle;
-                fileLoadBytes_.clear();
-                content_->patches.setStatus(fileLoadName_ + " loaded into the preset edit buffer and ready to play.", false);
-                return;
+                if (display.containsIgnoreCase("EDITED")) {
+                    auditionedProgramSeq_ = snap_.programSeq;
+                    auditionedSelect_ = snap_.select;
+                    auditionedSelectLen_ = snap_.selectLen;
+                    fileLoadStage_ = FileLoadStage::Idle;
+                    fileLoadBytes_.clear();
+                    content_->patches.setStatus(fileLoadName_ + " loaded into the preset edit buffer and ready to play.", false);
+                    return;
+                }
             }
             if (isEditBufferPage(display) && engine_->midiWaiting() == 0 && !fileLoadPreset_) {
                 const int exitKey = exitSoftKey(snap_.panel);
