@@ -60,6 +60,10 @@ void checkSysExPageRecognition() {
           "does not confuse SEND-PARAMS=ON with the SYS-EX value");
     check(tsm::sysExModeFromDisplay("BASE-CHAN=01 MODE=POLY") == tsm::SysExMode::Unknown,
           "does not mistake another MIDI Control page for SYS-EX");
+    check(tsm::sysExAdjustmentButton(tsm::SysExMode::Off) == ens::ts::Button::Up,
+          "steps from SYS-EX OFF up to ON");
+    check(tsm::sysExAdjustmentButton(tsm::SysExMode::Old) == ens::ts::Button::Down,
+          "steps from SYS-EX OLD down to ON");
 }
 
 void checkPatchFileRoundTrips() {
