@@ -1413,7 +1413,7 @@ void ModernEditor::load(int index) {
                 fileLoadBytes_ = std::move(bytes);
                 fileLoadName_ = e.displayName();
                 fileLoadPreset_ = fp->kind == PatchKind::Preset;
-                fileLoadUpAttempts_ = 0;
+                fileLoadSettingAttempts_ = 0;
                 fileLoadWaitTicks_ = 0;
                 fileLoadDeadline_ = 0;
                 fileLoadEarliestCheck_ = 0;
@@ -1535,13 +1535,15 @@ void ModernEditor::advanceFileLoad() {
                 return;
             }
             if (mode == SysExMode::Off || mode == SysExMode::Old) {
-                // Values cycle OFF -> ON -> OLD. From OLD, two Up presses are required to land on ON.
-                if (fileLoadUpAttempts_ >= 2) {
-                    failFileLoad("the TS did not change its MIDI:SYSEX value to ON.");
+                // The range is ordered OFF, ON, OLD: Up takes OFF to ON; Down takes OLD to ON.
+                if (fileLoadSettingAttempts_ >= 1) {
+                    failFileLoad(mode == SysExMode::Old
+                                     ? "the TS did not step MIDI:SYSEX from OLD down to ON."
+                                     : "the TS did not step MIDI:SYSEX from OFF up to ON.");
                     return;
                 }
-                queueButtonClick(Button::Up);
-                ++fileLoadUpAttempts_;
+                queueButtonClick(sysExAdjustmentButton(mode));
+                ++fileLoadSettingAttempts_;
                 fileLoadEarliestCheck_ = now + 250;
                 return;
             }
