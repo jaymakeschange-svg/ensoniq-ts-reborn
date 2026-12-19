@@ -1506,6 +1506,8 @@ void ModernEditor::advanceFileLoad() {
         case FileLoadStage::ReturnToPlay:
             if (inputPending) return;
             auditionedProgramSeq_ = snap_.programSeq;
+            auditionedSelect_ = snap_.select;
+            auditionedSelectLen_ = snap_.selectLen;
             proc_.receiveLongMidi(std::move(fileLoadBytes_));
             fileLoadDeadline_ = now + 10000;
             fileLoadEarliestCheck_ = now + 400;
@@ -1679,7 +1681,8 @@ void ModernEditor::timerCallback() {
     // File patches live in the edit buffer, so the TS's numbered program snapshot cannot identify them.
     // Keep the selected file entry until MIDI reports a different program selection.
     if (auditionedFile_ >= 0 && fileLoadStage_ == FileLoadStage::Idle &&
-        snap_.programSeq != auditionedProgramSeq_)
+        (snap_.programSeq != auditionedProgramSeq_ || snap_.selectLen != auditionedSelectLen_ ||
+         std::memcmp(snap_.select.data(), auditionedSelect_.data(), auditionedSelect_.size()) != 0))
         auditionedFile_ = -1;
     int idx = lib_.indexForSnapshot(snap_);
     if (auditionedFile_ >= 0 && auditionedFile_ < lib_.size()) idx = auditionedFile_;
