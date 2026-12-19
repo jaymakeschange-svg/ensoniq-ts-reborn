@@ -14,6 +14,7 @@ namespace tsm {
 // the 11-character name sits at offset 552 of the decoded record, space-centred as the display shows it.
 inline constexpr int kDumpHeader = 7, kProgRaw = 1232, kProgDec = 616, kNameOff = 552, kNameLen = 11;
 inline constexpr int kPresetRaw = 236, kPresetDec = 118;  // from the 14,168-byte preset bank (A136); arg unconfirmed
+inline constexpr int kPresetNameOff = 106;
 inline constexpr int kBankSlots = 60;
 inline constexpr uint8_t kManuEnsoniq = 0x0F, kDevTs = 0x07;
 
@@ -54,7 +55,7 @@ uint64_t fnv1a(const uint8_t* p, size_t n);
 std::vector<uint8_t> decodeNibbles(const uint8_t* p, size_t n);
 std::vector<uint8_t> encodeNibbles(const uint8_t* p, size_t n);
 std::string trimName(const std::string& s);
-// The 11-character field at kNameOff, or empty when the record is too short.
+// The 11-character field at kNameOff (program) or kPresetNameOff (preset), or empty when too short.
 std::string recordName(const std::vector<uint8_t>& record);
 
 // Every sysex message in a blob, in order, each classified. Leading bytes that are not F0 (a librarian header such
