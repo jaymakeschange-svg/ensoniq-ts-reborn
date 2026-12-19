@@ -21,6 +21,27 @@ const juce::Rectangle<int> kBody{20, 222, kW - 40, 396};
 const juce::Rectangle<int> kKeys{20, 628, kW - 40, 120};
 constexpr int kSeqLed = 16;  // panel_layout.h kSeqLedId: the Seqs/Songs LED, from the snapshot's seqLed
 
+juce::String panelText(const ens::ts::PanelState& panel) {
+    return juce::String(ens::ts::rowText(panel, 0)) + " " + juce::String(ens::ts::rowText(panel, 1));
+}
+
+bool isEditBufferPage(const juce::String& text) {
+    return text.containsIgnoreCase("WRITE EDIT") || text.containsIgnoreCase("PRESET EDITED");
+}
+
+int exitSoftKey(const ens::ts::PanelState& panel) {
+    const Button top[] = {Button::Soft1, Button::Soft2, Button::Soft3};
+    const Button bottom[] = {Button::Soft4, Button::Soft5, Button::Soft6};
+    for (int row = 0; row < 2; ++row) {
+        const juce::String line(ens::ts::rowText(panel, row));
+        const int at = line.indexOfIgnoreCase("EXIT");
+        if (at < 0) continue;
+        const int zone = juce::jlimit(0, 2, ((at + 2) * 3) / ens::ts::kPanelCols);
+        return static_cast<int>(row == 0 ? top[zone] : bottom[zone]);
+    }
+    return isEditBufferPage(panelText(panel)) ? static_cast<int>(Button::Soft6) : -1;
+}
+
 const juce::String kStarOn = juce::String(juce::CharPointer_UTF8("\xe2\x98\x85"));
 const juce::String kStarOff = juce::String(juce::CharPointer_UTF8("\xe2\x98\x86"));
 const juce::String kDot = juce::String(juce::CharPointer_UTF8("  \xc2\xb7  "));
@@ -1369,35 +1390,43 @@ void ModernEditor::load(int index) {
     pendingUntil_ = juce::Time::getMillisecondCounter() + 1500;
     lib_.touchRecent(index);
     lib_.saveSoon();
-    if (engine_ != nullptr && !previewing_) {
-        const auto& e = lib_.entries()[static_cast<size_t>(index)];
-        if (e.fromFile()) {
-            // DECISION A152: a patch from a file is not in the TS's memory, so it cannot be selected; it is sent as a
-            // dump, which the engine holds and the wire paces (A101, A145). DECISION A151: the single-dump type byte
-            // is not settled yet, so until the firmware probe fills it in nothing is sent and the status line says so
-            // rather than overwriting one of the user's banks with a bank dump to audition one patch.
-            if (const auto* fp = lib_.filePatch(e)) {
-                const auto bytes = singleDump(*fp, e.bankSet);
-                if (bytes.empty()) {
-                    // Only a single preset is left: its type byte is not settled (A151).
-                    content_->patches.setStatus("Presets from files can be listed and tagged, but not loaded yet.",
-                                                false);
-                } else {
-                    // The TS takes no SysEx at all while SYS-EX is OFF, and a new memory has it OFF (MIDI Control,
-                    // third page). The engine exposes no flag for it, so the status line names it rather than the
-                    // load failing silently.
-                    proc_.receiveLongMidi(bytes);
-                    // DECISION A151: the TS puts a received program in the edit buffer and goes to WRITE EDIT
-                    // PROGRAM, so the panel says what to expect; it takes under half a second, against 24 s for a
-                    // bank. With SYS-EX=OFF, which a new memory has, nothing happens at all.
-                    content_->patches.setStatus(e.displayName() + " sent to the edit buffer. The TS shows WRITE EDIT "
-                                                "PROGRAM; press EXIT to keep playing it. Nothing at all happens "
-                                                "while SYS-EX is OFF (MIDI Control, third page).",
-                                                false);
-                }
+
+    const auto& e = lib_.entries()[static_cast<size_t>(index)];
+    if (e.fromFile()) {
+        if (const auto* fp = lib_.filePatch(e)) {
+            auto bytes = singleDump(*fp, 0);  // single dumps target the edit buffer, not the source BankSet
+            if (bytes.empty()) {
+                auditionedFile_ = -1;
+                fileLoadStage_ = FileLoadStage::Idle;
+                content_->patches.setStatus("This file entry has an invalid or incomplete TS patch record.", false);
+            } else {
+                // A file patch is auditioned in the TS edit buffer. Prepare the receiver and return the TS
+                // to its sound/preset page automatically; the user never has to navigate MIDI Control or press EXIT.
+                steps_.clear();
+                pending_.clear();
+                auditionedFile_ = index;
+                auditionedProgramSeq_ = snap_.programSeq;
+                fileLoadBytes_ = std::move(bytes);
+                fileLoadName_ = e.displayName();
+                fileLoadPreset_ = fp->kind == PatchKind::Preset;
+                fileLoadUpAttempts_ = 0;
+                fileLoadWaitTicks_ = 0;
+                fileLoadDeadline_ = 0;
+                shownPending_ = -1;
+                fileLoadStage_ = FileLoadStage::EnableSysEx;
+                content_->patches.setStatus("Preparing the TS to load " + fileLoadName_ + "...", true);
             }
         } else {
-            // On the channel the TS uses for its own selections (A105's bytes), channel 1 until one is seen.
+            auditionedFile_ = -1;
+            fileLoadStage_ = FileLoadStage::Idle;
+            content_->patches.setStatus("The selected file patch is no longer available. Rescan its source.", false);
+        }
+    } else {
+        auditionedFile_ = -1;
+        fileLoadStage_ = FileLoadStage::Idle;
+        fileLoadBytes_.clear();
+        steps_.clear();
+        if (engine_ != nullptr && !previewing_) {
             const int ch = snap_.selectLen > 0 ? (snap_.select[0] & 0x0F) : 0;
             proc_.receiveLongMidi(Library::selectBytes(e, ch));
         }
@@ -1408,6 +1437,104 @@ void ModernEditor::load(int index) {
 void ModernEditor::stepSound(int delta) {
     const int from = current_ >= 0 ? current_ : 0;
     load(content_->patches.step(from, delta));
+}
+
+void ModernEditor::queueButtonClick(Button b) {
+    using K = ens::app::Event::Kind;
+    steps_.push_back({K::Button, static_cast<uint8_t>(b), true, 0});
+    steps_.push_back({K::Button, static_cast<uint8_t>(b), false, 0});
+}
+
+void ModernEditor::failFileLoad(const juce::String& reason) {
+    fileLoadStage_ = FileLoadStage::Idle;
+    fileLoadBytes_.clear();
+    steps_.clear();
+    pending_.clear();
+    content_->patches.setStatus("Could not load " + fileLoadName_ + ": " + reason, false);
+}
+
+void ModernEditor::advanceFileLoad() {
+    if (fileLoadStage_ == FileLoadStage::Idle) return;
+    if (engine_ == nullptr || previewing_) {
+        failFileLoad("the TS engine is not running.");
+        return;
+    }
+
+    const auto display = panelText(snap_.panel);
+    const bool inputPending = !steps_.empty() || !pending_.empty();
+    const auto now = juce::Time::getMillisecondCounter();
+
+    switch (fileLoadStage_) {
+        case FileLoadStage::Idle:
+            return;
+
+        case FileLoadStage::EnableSysEx:
+            // MIDI Control has three sub-pages. This sequence is covered by engine_midi_out_whole_messages:
+            // MIDI Control x3, Soft1 to select SYS-EX, then Up changes OFF to ON.
+            queueButtonClick(Button::MidiControl);
+            queueButtonClick(Button::MidiControl);
+            queueButtonClick(Button::MidiControl);
+            queueButtonClick(Button::Soft1);
+            fileLoadStage_ = FileLoadStage::CheckSysEx;
+            fileLoadWaitTicks_ = 0;
+            return;
+
+        case FileLoadStage::CheckSysEx:
+            if (inputPending) return;
+            if (display.containsIgnoreCase("SYS-EX=ON")) {
+                queueButtonClick(fileLoadPreset_ ? Button::Presets : Button::Sounds);
+                fileLoadStage_ = FileLoadStage::ReturnToPlay;
+                fileLoadWaitTicks_ = 0;
+                return;
+            }
+            if (display.containsIgnoreCase("SYS-EX=")) {
+                if (fileLoadUpAttempts_ >= 2) {
+                    failFileLoad("the TS did not accept SYS-EX=ON.");
+                    return;
+                }
+                queueButtonClick(Button::Up);
+                ++fileLoadUpAttempts_;
+                return;
+            }
+            if (++fileLoadWaitTicks_ > 90) failFileLoad("could not read the TS MIDI Control page.");
+            return;
+
+        case FileLoadStage::ReturnToPlay:
+            if (inputPending) return;
+            auditionedProgramSeq_ = snap_.programSeq;
+            proc_.receiveLongMidi(std::move(fileLoadBytes_));
+            fileLoadDeadline_ = now + 10000;
+            fileLoadStage_ = FileLoadStage::WaitForEdit;
+            content_->patches.setStatus("Loading " + fileLoadName_ + " into the TS edit buffer...", true);
+            return;
+
+        case FileLoadStage::WaitForEdit:
+            if (isEditBufferPage(display) && engine_->midiWaiting() == 0) {
+                const int exitKey = exitSoftKey(snap_.panel);
+                if (exitKey < 0) {
+                    failFileLoad("the TS accepted the dump, but its EXIT soft key could not be identified.");
+                    return;
+                }
+                queueButtonClick(static_cast<Button>(exitKey));
+                fileLoadDeadline_ = now + 5000;
+                fileLoadStage_ = FileLoadStage::WaitForExit;
+                return;
+            }
+            if (now > fileLoadDeadline_)
+                failFileLoad("the TS did not confirm the patch transfer. Check the displayed SysEx error.");
+            return;
+
+        case FileLoadStage::WaitForExit:
+            if (!inputPending && !isEditBufferPage(display)) {
+                fileLoadStage_ = FileLoadStage::Idle;
+                fileLoadBytes_.clear();
+                content_->patches.setStatus(fileLoadName_ + " loaded and ready to play.", false);
+                return;
+            }
+            if (now > fileLoadDeadline_)
+                failFileLoad("the patch arrived, but the TS did not leave its edit screen.");
+            return;
+    }
 }
 
 void ModernEditor::currentChanged() {
@@ -1425,11 +1552,17 @@ void ModernEditor::refreshAll() {
 void ModernEditor::engineChanged() {
     pending_.clear();
     steps_.clear();
+    auditionedFile_ = -1;
+    fileLoadStage_ = FileLoadStage::Idle;
+    fileLoadBytes_.clear();
     content_->forget();
     keys_.allNotesOff(0);
 }
 
 void ModernEditor::modelChanged() {
+    auditionedFile_ = -1;
+    fileLoadStage_ = FileLoadStage::Idle;
+    fileLoadBytes_.clear();
     lib_.saveIfDirty();
     model_ = proc_.model();
     lib_ = Library();
@@ -1524,8 +1657,15 @@ void ModernEditor::timerCallback() {
     snap_ = engine_ != nullptr ? engine_->snapshot() : ens::app::Snapshot{};
     blinkOn_ = (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
 
-    // The sound the TS is on: what it reports, or for a moment after a load, the one asked for.
+    advanceFileLoad();
+
+    // File patches live in the edit buffer, so the TS's numbered program snapshot cannot identify them.
+    // Keep the selected file entry until MIDI reports a different program selection.
+    if (auditionedFile_ >= 0 && fileLoadStage_ == FileLoadStage::Idle &&
+        snap_.programSeq != auditionedProgramSeq_)
+        auditionedFile_ = -1;
     int idx = lib_.indexForSnapshot(snap_);
+    if (auditionedFile_ >= 0 && auditionedFile_ < lib_.size()) idx = auditionedFile_;
     if (shownPending_ >= 0) {
         if (idx == shownPending_ || juce::Time::getMillisecondCounter() > pendingUntil_)
             shownPending_ = -1;
