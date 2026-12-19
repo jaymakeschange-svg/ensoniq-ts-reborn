@@ -1,6 +1,7 @@
 #include "TsLibrary.h"
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <utility>
 
@@ -12,11 +13,14 @@ juce::String bankSetName(int bs) {
 }
 
 juce::String Entry::key() const {
+    // DECISION A153: a file patch is keyed by its record's hash, not by a place in the TS's memory.
+    if (fromFile()) return "H-" + juce::String::toHexString(juce::int64(hash));
     return juce::String(kind == Kind::Preset ? "P-" : "S-") + bankSetName(bankSet) + "-" + juce::String(bank) + "-" +
            juce::String(slot);
 }
 
 juce::String Entry::location() const {
+    if (fromFile()) return fileIndex >= 0 ? juce::String(fileIndex + 1) : juce::String("file");
     return bankSetName(bankSet) + "-" + juce::String(bank) + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) +
            juce::String(slot + 1);
 }
@@ -277,6 +281,21 @@ void Library::load(const juce::File& file) {
     if (root == nullptr) return;
     romStamp_ = root->getProperty("romStamp").toString();
     userScanMs_ = static_cast<juce::int64>(root->getProperty("userScan"));
+    hideDuplicates_ = root->hasProperty("hideDupes") ? bool(root->getProperty("hideDupes")) : true;
+    // The sources are read back and scanned first, so the tags and categories saved by hash below find their
+    // entries (DECISION A153).
+    if (auto* list = root->getProperty("sources").getArray())
+        for (const auto& v : *list) {
+            auto* o = v.getDynamicObject();
+            if (o == nullptr) continue;
+            Source src;
+            src.id = nextSourceId_++;
+            src.path = juce::File(o->getProperty("p").toString());
+            src.folder = bool(o->getProperty("d"));
+            src.name = src.path.getFileName();
+            scanSource(src);
+            sources_.push_back(src);  // kept even when the scan failed, so the tree can show why
+        }
     std::map<juce::String, int> byKey;
     for (int i = 0; i < size(); ++i) byKey[entries_[static_cast<size_t>(i)].key()] = i;
     if (auto* list = root->getProperty("entries").getArray())
@@ -297,6 +316,8 @@ void Library::load(const juce::File& file) {
     for (int k = 0; k < 2; ++k)
         for (int bs = 0; bs < kBankSets; ++bs)
             for (int b = 0; b < kBanks; ++b) categorisePage(k == 0 ? Kind::Sound : Kind::Preset, bs, b);
+    for (auto& e : entries_)
+        if (e.fromFile() && !e.userCategory) e.category = guessCategory(e.name, e.kind);
     tagOrder_ = {kFavourites};
     if (auto* list = root->getProperty("tags").getArray())
         for (const auto& t : *list) tagOrder_.addIfNotAlreadyThere(t.toString());
@@ -332,6 +353,15 @@ void Library::save() {
         list.add(juce::var(o));
     }
     root->setProperty("entries", list);
+    juce::Array<juce::var> srcList;
+    for (const auto& src : sources_) {
+        auto* o = new juce::DynamicObject();
+        o->setProperty("p", src.path.getFullPathName());
+        o->setProperty("d", src.folder);
+        srcList.add(juce::var(o));
+    }
+    root->setProperty("sources", srcList);
+    root->setProperty("hideDupes", hideDuplicates_);
     juce::Array<juce::var> tagList;
     for (const auto& t : tagOrder_) tagList.add(t);
     root->setProperty("tags", tagList);
@@ -369,6 +399,219 @@ bool readBankPage(const ens::ts::PanelState& p, Kind& kind, int& bankSet, int& b
                 juce::String(row.substr(static_cast<size_t>(columns[f]), 11)).trim();
         }
     return true;
+}
+
+
+// --- Patch files (DECISION A152, A153) ---------------------------------------------------------------------------
+// The files are only ever read. Nothing is written beside them: the tags, the categories and the renamed names live
+// in the app's own JSON, keyed by the record's hash, which is why they survive a rescan or a moved folder. The TS
+// writes none of this back to the instrument either; a patch reaches the TS only as a dump it is sent (A151).
+
+namespace {
+
+// The files worth opening in a folder. The content decides what they are; the extension only keeps the scan from
+// reading every sample and image in a sound folder.
+bool looksLikePatchFile(const juce::File& f) {
+    if (f.getFileName().startsWithChar('.') || f.getFileName().startsWith("._")) return false;  // macOS forks
+    const auto ext = f.getFileExtension().toLowerCase();
+    static const juce::StringArray exts{".syx", ".mid", ".midi", ".sysex", ".bnk", ".ts", ".dmp"};
+    if (exts.contains(ext)) return true;
+    // A dump saved with no extension at all is still read when it is the right size for one.
+    return ext.isEmpty() && f.getSize() >= 1240 && f.getSize() <= 80000;
+}
+
+constexpr juce::int64 kMaxPatchFile = 4 * 1024 * 1024;  // a bank is 74 KB; nothing patch-shaped is bigger
+constexpr int kMaxScan = 5000;
+
+}  // namespace
+
+const Source* Library::source(int id) const {
+    for (const auto& s : sources_)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+
+const FilePatch* Library::filePatch(const Entry& e) const {
+    if (!e.fromFile()) return nullptr;
+    const int i = int(&e - entries_.data()) - 2 * kPerKind;
+    return i >= 0 && size_t(i) < patches_.size() ? &patches_[size_t(i)] : nullptr;
+}
+
+bool Library::duplicate(int i) const {
+    if (i < 0 || size_t(i) >= entries_.size()) return false;
+    const auto& e = entries_[size_t(i)];
+    if (!e.fromFile() || e.hash == 0) return false;
+    const auto it = firstSeen_.find(e.hash);
+    return it != firstSeen_.end() && it->second != i;
+}
+
+void Library::setHideDuplicates(bool on) {
+    hideDuplicates_ = on;
+    dirty_ = true;
+}
+
+int Library::scanSource(Source& src) {
+    src.patches = src.duplicates = 0;
+    src.notes.clear();
+    src.error.clear();
+    juce::Array<juce::File> files;
+    if (src.folder) {
+        if (!src.path.isDirectory()) {
+            src.error = "the folder is not there";
+            return 0;
+        }
+        // Every level down, so a librarian's subfolders are picked up; macOS forks and anything that is not
+        // patch-shaped are dropped by looksLikePatchFile, and the walk stops at kMaxScan files so adding a folder
+        // of sample disks by mistake cannot hang the editor.
+        src.path.findChildFiles(files, juce::File::findFiles, true);
+        if (files.size() > kMaxScan) {
+            src.notes.add("the folder holds " + juce::String(files.size()) + " files; the first " +
+                          juce::String(kMaxScan) + " were read");
+            files.removeRange(kMaxScan, files.size() - kMaxScan);
+        }
+    } else {
+        if (!src.path.existsAsFile()) {
+            src.error = "the file is not there";
+            return 0;
+        }
+        files.add(src.path);
+    }
+    files.sort();
+    int added = 0;
+    for (const auto& f : files) {
+        if (!looksLikePatchFile(f) || f.getSize() > kMaxPatchFile) continue;
+        juce::MemoryBlock mb;
+        if (!f.loadFileAsData(mb)) {
+            src.notes.add(f.getFileName() + ": could not be read");
+            continue;
+        }
+        std::vector<uint8_t> bytes(mb.getSize());
+        if (!bytes.empty()) std::memcpy(bytes.data(), mb.getData(), bytes.size());
+        std::string err;
+        const auto dumps = readPatchFile(bytes, f.getFileName().toStdString(), err);
+        if (dumps.empty()) {
+            if (!err.empty()) src.notes.add(f.getFileName() + ": " + err);
+            continue;
+        }
+        int here = 0;
+        for (const auto& d : dumps) {
+            if (d.patches.empty()) {
+                if (!d.note.empty()) src.notes.add(f.getFileName() + ": " + d.note);
+                continue;
+            }
+            for (const auto& fp : d.patches) {
+                Entry e;
+                e.kind = fp.kind == PatchKind::Preset ? Kind::Preset : Kind::Sound;
+                e.source = src.id;
+                e.fileIndex = here;
+                e.hash = fp.hash;
+                e.name = juce::String(fp.name);
+                e.category = guessCategory(e.name, e.kind);
+                const int index = int(entries_.size());
+                const auto seen = firstSeen_.find(fp.hash);
+                if (seen == firstSeen_.end())
+                    firstSeen_.emplace(fp.hash, index);
+                else
+                    ++src.duplicates;
+                entries_.push_back(std::move(e));
+                patches_.push_back(fp);
+                ++here;
+                ++added;
+            }
+        }
+    }
+    src.patches = added;
+    if (added == 0 && src.error.isEmpty()) src.error = "no TS patches in it";
+    return added;
+}
+
+void Library::dropEntriesOf(int id) {
+    std::vector<Entry> kept;
+    std::vector<FilePatch> keptPatches;
+    kept.reserve(entries_.size());
+    keptPatches.reserve(patches_.size());
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        const bool file = entries_[i].fromFile();
+        if (file && entries_[i].source == id) continue;
+        if (file) keptPatches.push_back(patches_[i - 2 * size_t(kPerKind)]);
+        kept.push_back(entries_[i]);
+    }
+    entries_.swap(kept);
+    patches_.swap(keptPatches);
+    // The indices in firstSeen_ and recent_ moved, so both are rebuilt.
+    firstSeen_.clear();
+    for (size_t i = 0; i < entries_.size(); ++i)
+        if (entries_[i].fromFile() && entries_[i].hash != 0) firstSeen_.emplace(entries_[i].hash, int(i));
+    recent_.erase(std::remove_if(recent_.begin(), recent_.end(),
+                                 [this](int i) { return i < 0 || size_t(i) >= entries_.size(); }),
+                  recent_.end());
+}
+
+int Library::addSource(const juce::File& path, juce::String& err) {
+    if (!path.exists()) {
+        err = "that file or folder is not there";
+        return 0;
+    }
+    for (const auto& s : sources_)
+        if (s.path == path) {
+            err = "that is already a source";
+            return 0;
+        }
+    Source src;
+    src.id = nextSourceId_++;
+    src.path = path;
+    src.folder = path.isDirectory();
+    src.name = path.getFileName();
+    scanSource(src);
+    if (src.patches == 0) {
+        err = src.error.isNotEmpty() ? src.error : juce::String("no TS patches in it");
+        dropEntriesOf(src.id);
+        return 0;
+    }
+    sources_.push_back(src);
+    dirty_ = true;
+    return src.id;
+}
+
+void Library::removeSource(int id) {
+    dropEntriesOf(id);
+    sources_.erase(std::remove_if(sources_.begin(), sources_.end(), [id](const Source& s) { return s.id == id; }),
+                   sources_.end());
+    dirty_ = true;
+}
+
+void Library::rescanSource(int id) {
+    for (auto& s : sources_) {
+        if (s.id != id) continue;
+        // The saved tags and categories are keyed by hash, so they are found again after the rescan.
+        std::map<uint64_t, std::pair<juce::String, juce::StringArray>> keep;
+        for (const auto& e : entries_)
+            if (e.fromFile() && e.source == id && (e.userCategory || !e.tags.isEmpty()))
+                keep[e.hash] = {e.userCategory ? e.category : juce::String(), e.tags};
+        dropEntriesOf(id);
+        scanSource(s);
+        for (auto& e : entries_) {
+            if (!e.fromFile() || e.source != id) continue;
+            const auto it = keep.find(e.hash);
+            if (it == keep.end()) continue;
+            if (it->second.first.isNotEmpty()) {
+                e.category = it->second.first;
+                e.userCategory = true;
+            }
+            e.tags = it->second.second;
+        }
+        dirty_ = true;
+        return;
+    }
+}
+
+void Library::rescanSources() {
+    const auto ids = [this] {
+        std::vector<int> v;
+        for (const auto& s : sources_) v.push_back(s.id);
+        return v;
+    }();
+    for (int id : ids) rescanSource(id);
 }
 
 }  // namespace tsm

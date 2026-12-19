@@ -22,6 +22,7 @@ public:
     std::function<void(int)> onLoadAndClose;  // a double click, or Enter
     std::function<void()> onClose;            // Escape
     std::function<void()> onRescan;
+    std::function<void()> onSourcesChanged;  // a file or folder was added, rescanned or removed
 
     void refresh();              // names, tags or categories changed: filter and repaint
     void setCurrent(int index);  // the entry the TS is on
@@ -31,8 +32,8 @@ public:
     int step(int current, int delta) const;
     void focusSearch();
 
-    // Data sources: all, recently used, then each kind and BankSet.
-    enum Source { All = 0, Recent = 1, Sounds0 = 10, Presets0 = 20 };
+    // Data sources: all, recently used, each kind and BankSet, then one id per patch-file source (DECISION A152).
+    enum Source { All = 0, Recent = 1, Sounds0 = 10, Presets0 = 20, AddFiles = 99, Files0 = 100 };
     void setSource(int s);
     void setCategory(const juce::String& c);  // a category, or empty
     void setTag(const juce::String& t);       // a tag, or empty
@@ -64,6 +65,9 @@ private:
     void showPatchMenu(int index, juce::Component* target);
     void newTag(int forIndex);
     juce::String sourceName(int s) const;
+    void chooseFiles();              // the "Add patch files" row: a file and folder chooser, async
+    void showSourceMenu(int id, juce::Component* target);  // rescan, remove, show where it is
+    void sourcesChanged();
 
     Library& lib_;
     std::vector<int> rows_;  // entry indices, filtered, in the TS's order (BankSet, bank, slot)
@@ -82,6 +86,7 @@ private:
     juce::TextEditor searchBox_;
     juce::TextButton listButton_{"List"}, gridButton_{"Grid"}, rescan_{"Rescan names"};
     juce::Rectangle<int> colA_, colB_, colC_;
+    std::unique_ptr<juce::FileChooser> chooser_;
 };
 
 }  // namespace tsm

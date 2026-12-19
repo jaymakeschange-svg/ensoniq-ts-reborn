@@ -149,6 +149,7 @@ add_test(NAME app_tests COMMAND TSReborn_AppTests)
 juce_add_binary_data(TSRebornModern_Fonts HEADER_NAME TsmFonts.h NAMESPACE TsmFonts
   SOURCES resources/modern/RobotoUIRegular.ttf resources/modern/RobotoUISemiBold.ttf resources/modern/RobotoUIBold.ttf)
 set(TSM_SOURCES source/modern/ModernLook.cpp source/modern/TsLibrary.cpp source/modern/NameScanner.cpp
+  source/modern/PatchFile.cpp
   source/modern/PatchManager.cpp source/modern/ModernEditor.cpp)
 juce_add_plugin(TSRebornModern
   PRODUCT_NAME "TS Reborn Modern"

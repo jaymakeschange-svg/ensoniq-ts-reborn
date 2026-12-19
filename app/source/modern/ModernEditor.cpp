@@ -1370,9 +1370,33 @@ void ModernEditor::load(int index) {
     lib_.touchRecent(index);
     lib_.saveSoon();
     if (engine_ != nullptr && !previewing_) {
-        // On the channel the TS uses for its own selections (A105's bytes), channel 1 until one is seen.
-        const int ch = snap_.selectLen > 0 ? (snap_.select[0] & 0x0F) : 0;
-        proc_.receiveLongMidi(Library::selectBytes(lib_.entries()[static_cast<size_t>(index)], ch));
+        const auto& e = lib_.entries()[static_cast<size_t>(index)];
+        if (e.fromFile()) {
+            // DECISION A152: a patch from a file is not in the TS's memory, so it cannot be selected; it is sent as a
+            // dump, which the engine holds and the wire paces (A101, A145). DECISION A151: the single-dump type byte
+            // is not settled yet, so until the firmware probe fills it in nothing is sent and the status line says so
+            // rather than overwriting one of the user's banks with a bank dump to audition one patch.
+            if (const auto* fp = lib_.filePatch(e)) {
+                const auto bytes = singleDump(*fp, e.bankSet);
+                if (bytes.empty()) {
+                    content_->patches.setStatus("Patches from files can be listed and tagged, but not yet loaded: "
+                                                "the TS's single-program dump has still to be confirmed.",
+                                                false);
+                } else {
+                    // The TS takes no SysEx at all while SYS-EX is OFF, and a new memory has it OFF (MIDI Control,
+                    // third page). The engine exposes no flag for it, so the status line names it rather than the
+                    // load failing silently.
+                    proc_.receiveLongMidi(bytes);
+                    content_->patches.setStatus(e.displayName() + " sent. If nothing changes, SYS-EX is OFF "
+                                                "(MIDI Control, third page).",
+                                                false);
+                }
+            }
+        } else {
+            // On the channel the TS uses for its own selections (A105's bytes), channel 1 until one is seen.
+            const int ch = snap_.selectLen > 0 ? (snap_.select[0] & 0x0F) : 0;
+            proc_.receiveLongMidi(Library::selectBytes(e, ch));
+        }
     }
     currentChanged();
 }

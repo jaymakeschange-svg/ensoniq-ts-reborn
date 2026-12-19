@@ -288,10 +288,28 @@ PatchManager::PatchManager(Library& lib) : lib_(lib) {
             v.push_back({Sounds0 + bs, bankSetName(bs) + "  Sounds", none, count(Sounds0 + bs, {}, {})});
         for (int bs = 0; bs < 2; ++bs)
             v.push_back({Presets0 + bs, bankSetName(bs) + "  Presets", none, count(Presets0 + bs, {}, {})});
+        // DECISION A152: the files and folders the user added, as The Usual Suspects' patch manager lists its own
+        // data sources. A source that failed to read keeps its row, with no count, so the reason can be seen.
+        v.push_back({-3, "Patch files", none});
+        for (const auto& src : lib_.sources()) {
+            const auto label = src.name + (src.folder ? juce::String("/") : juce::String());
+            v.push_back({Files0 + src.id, label, none, src.error.isNotEmpty() ? -1 : count(Files0 + src.id, {}, {})});
+        }
+        v.push_back({AddFiles, "+ Add patch files", none, -1, true});
         return v;
     };
     sources_->selected = [this] { return source_; };
-    sources_->onClick = [this](int id, const juce::MouseEvent&) { setSource(id); };
+    sources_->onClick = [this](int id, const juce::MouseEvent& e) {
+        if (id == AddFiles) {
+            chooseFiles();
+            return;
+        }
+        if (id >= Files0 && (e.mods.isPopupMenu() || e.mods.isRightButtonDown())) {
+            showSourceMenu(id - Files0, sources_.get());
+            return;
+        }
+        setSource(id);
+    };
 
     tags_ = std::make_unique<Tree>();
     tags_->items = [this] {
@@ -386,6 +404,10 @@ PatchManager::~PatchManager() {
 juce::String PatchManager::sourceName(int s) const {
     if (s == All) return "All patches";
     if (s == Recent) return "Recently used";
+    if (s >= Files0) {
+        const auto* src = lib_.source(s - Files0);
+        return src != nullptr ? src->name : juce::String("Patch file");
+    }
     const bool preset = s >= Presets0;
     const int bs = s - (preset ? Presets0 : Sounds0);
     return bankSetName(bs) + (preset ? " Presets" : " Sounds");
@@ -560,9 +582,17 @@ int PatchManager::step(int current, int delta) const {
 
 bool PatchManager::matches(const Entry& e, int index, int source, const juce::String& category,
                            const juce::String& tag) const {
+    // DECISION A152: a patch read from a file has no BankSet, so a BankSet source never matches one, and a file
+    // source matches only its own. Duplicates are hidden everywhere except inside the source that holds them, so
+    // opening one file still shows all of it.
+    const bool ownSource = source >= Files0 && e.fromFile() && e.source == source - Files0;
+    if (lib_.hideDuplicates() && !ownSource && lib_.duplicate(index)) return false;
     if (source == Recent) {
         if (std::find(lib_.recent().begin(), lib_.recent().end(), index) == lib_.recent().end()) return false;
+    } else if (source >= Files0) {
+        if (!ownSource) return false;
     } else if (source != All) {
+        if (e.fromFile()) return false;
         const bool preset = source >= Presets0;
         const int bs = source - (preset ? Presets0 : Sounds0);
         if (e.kind != (preset ? Kind::Preset : Kind::Sound) || e.bankSet != bs) return false;
@@ -711,6 +741,101 @@ void PatchManager::newTag(int forIndex) {
                            self->refresh();
                        }),
                        true);
+}
+
+
+// DECISION A152: adding a source. Files and folders are chosen in two separate dialogs, because a chooser that takes
+// both at once is not dependable across hosts. Nothing is written to what is chosen; it is only read.
+void PatchManager::chooseFiles() {
+    juce::PopupMenu m;
+    m.addItem(1, "Add files...");
+    m.addItem(2, "Add a folder...");
+    if (!lib_.sources().empty() || lib_.fileEntryCount() > 0) {
+        m.addSeparator();
+        m.addItem(3, "Hide duplicate patches", true, lib_.hideDuplicates());
+        m.addItem(4, "Rescan every file source");
+    }
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(sources_.get()), [this](int r) {
+        if (r == 3) {
+            lib_.setHideDuplicates(!lib_.hideDuplicates());
+            sourcesChanged();
+            return;
+        }
+        if (r == 4) {
+            setStatus("Rescanning the patch files...", true);
+            lib_.rescanSources();
+            sourcesChanged();
+            return;
+        }
+        if (r != 1 && r != 2) return;
+        const bool folder = r == 2;
+        chooser_ = std::make_unique<juce::FileChooser>(folder ? "Add a folder of TS patches" : "Add TS patch files",
+                                                       juce::File(), folder ? juce::String() : "*.syx;*.mid;*.midi");
+        const int flags = juce::FileBrowserComponent::openMode |
+                          (folder ? juce::FileBrowserComponent::canSelectDirectories
+                                  : juce::FileBrowserComponent::canSelectFiles |
+                                        juce::FileBrowserComponent::canSelectMultipleItems);
+        chooser_->launchAsync(flags, [this](const juce::FileChooser& fc) {
+            const auto picked = fc.getResults();
+            if (picked.isEmpty()) return;
+            juce::StringArray added, failed;
+            for (const auto& f : picked) {
+                juce::String err;
+                const int id = lib_.addSource(f, err);
+                if (id == 0) {
+                    failed.add(f.getFileName() + " (" + err + ")");
+                    continue;
+                }
+                const auto* src = lib_.source(id);
+                added.add(f.getFileName() + ": " + juce::String(src->patches) + " patches" +
+                          (src->duplicates > 0 ? ", " + juce::String(src->duplicates) + " already held"
+                                               : juce::String()));
+            }
+            sourcesChanged();
+            juce::String msg = added.joinIntoString("; ");
+            if (!failed.isEmpty()) msg += (msg.isEmpty() ? "" : " - ") + juce::String("not read: ") +
+                                          failed.joinIntoString("; ");
+            setStatus(msg, false);
+        });
+    });
+}
+
+void PatchManager::showSourceMenu(int id, juce::Component* target) {
+    const auto* src = lib_.source(id);
+    if (src == nullptr) return;
+    juce::PopupMenu m;
+    m.addSectionHeader(src->name);
+    m.addItem(1, "Rescan");
+    m.addItem(2, "Remove from the library");
+    if (src->error.isNotEmpty() || !src->notes.isEmpty()) {
+        m.addSeparator();
+        m.addItem(3, "What was skipped...");
+    }
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target), [this, id](int r) {
+        const auto* s = lib_.source(id);
+        if (s == nullptr) return;
+        if (r == 1) {
+            lib_.rescanSource(id);
+            sourcesChanged();
+            setStatus(s->name + ": " + juce::String(s->patches) + " patches", false);
+        } else if (r == 2) {
+            const auto name = s->name;
+            if (source_ == Files0 + id) setSource(All);
+            lib_.removeSource(id);
+            sourcesChanged();
+            setStatus(name + " removed from the library; the file itself is untouched.", false);
+        } else if (r == 3) {
+            juce::String what = s->error.isNotEmpty() ? s->error : juce::String();
+            if (!s->notes.isEmpty()) what += (what.isEmpty() ? "" : " - ") + s->notes.joinIntoString("; ");
+            setStatus(what, false);
+        }
+    });
+}
+
+void PatchManager::sourcesChanged() {
+    lib_.saveSoon();
+    refresh();
+    if (onSourcesChanged) onSourcesChanged();
 }
 
 }  // namespace tsm
