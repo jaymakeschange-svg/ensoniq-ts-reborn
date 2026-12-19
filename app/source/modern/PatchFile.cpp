@@ -12,28 +12,44 @@ bool isTsHeader(const std::vector<uint8_t>& f, size_t at, size_t size) {
     return size >= 8 && f[at] == 0xF0 && f[at + 1] == kManuEnsoniq && f[at + 2] == kDevTs;
 }
 
-// DECISION A150/A151: the type byte is part of the six-byte TS header. Banks are 04/06 and single programs/presets
-// are 03/05. A single dump omits the first nibble of its record; the firmware's first nibble is zero.
+// The common TS header is six bytes: F0 0F 07 00 <device-id> <message-type>.
+// A BankSet has one additional message byte (the BankSet number); a single patch has no argument byte.
+constexpr size_t kSingleHeader = 6;
+
 DumpType classify(const std::vector<uint8_t>& f, size_t at, size_t size, uint8_t& arg) {
-    arg = size >= 7 ? f[at + 6] : 0;
-    const size_t payload = size - kDumpHeader - 1;  // between the seven-byte single/bank prefix and F7
+    arg = 0;
     if (size <= 16) return DumpType::Command;
     const uint8_t type = size > 5 ? f[at + 5] : 0xFF;
-    if (type == uint8_t(DumpType::ProgramBank) && payload == size_t(kBankSlots) * kProgRaw)
+    const size_t singlePayload = size - kSingleHeader - 1;  // after the six-byte header and before F7
+    const size_t bankPayload = size >= size_t(kDumpHeader + 1) ? size - kDumpHeader - 1 : 0;
+    if (type == uint8_t(DumpType::ProgramBank) && bankPayload == size_t(kBankSlots) * kProgRaw) {
+        arg = f[at + kSingleHeader];
         return DumpType::ProgramBank;
-    if (type == uint8_t(DumpType::PresetBank) && payload == size_t(kBankSlots) * kPresetRaw)
+    }
+    if (type == uint8_t(DumpType::PresetBank) && bankPayload == size_t(kBankSlots) * kPresetRaw) {
+        arg = f[at + kSingleHeader];
         return DumpType::PresetBank;
+    }
     if (type == uint8_t(DumpType::ProgramSingle) &&
-        (payload == size_t(kProgRaw - 1) || payload == size_t(kProgRaw)))
+        (singlePayload == size_t(kProgRaw - 1) || singlePayload == size_t(kProgRaw)))
         return DumpType::ProgramSingle;
     if (type == uint8_t(DumpType::PresetSingle) &&
-        (payload == size_t(kPresetRaw - 1) || payload == size_t(kPresetRaw)))
+        (singlePayload == size_t(kPresetRaw - 1) || singlePayload == size_t(kPresetRaw)))
         return DumpType::PresetSingle;
+
     // Keep length-based recognition for older/librarian files whose type byte is nonstandard.
-    if (payload == size_t(kBankSlots) * kProgRaw) return DumpType::ProgramBank;
-    if (payload == size_t(kBankSlots) * kPresetRaw) return DumpType::PresetBank;
-    if (payload == size_t(kProgRaw) || payload == size_t(kProgRaw - 1)) return DumpType::ProgramSingle;
-    if (payload == size_t(kPresetRaw) || payload == size_t(kPresetRaw - 1)) return DumpType::PresetSingle;
+    if (bankPayload == size_t(kBankSlots) * kProgRaw) {
+        arg = f[at + kSingleHeader];
+        return DumpType::ProgramBank;
+    }
+    if (bankPayload == size_t(kBankSlots) * kPresetRaw) {
+        arg = f[at + kSingleHeader];
+        return DumpType::PresetBank;
+    }
+    if (singlePayload == size_t(kProgRaw) || singlePayload == size_t(kProgRaw - 1))
+        return DumpType::ProgramSingle;
+    if (singlePayload == size_t(kPresetRaw) || singlePayload == size_t(kPresetRaw - 1))
+        return DumpType::PresetSingle;
     return DumpType::Sequence;
 }
 
@@ -42,15 +58,17 @@ void cutPatches(const std::vector<uint8_t>& f, size_t at, Dump& d) {
     const int raw = preset ? kPresetRaw : kProgRaw;
     const bool bank = d.type == DumpType::ProgramBank || d.type == DumpType::PresetBank;
     const int count = bank ? kBankSlots : 1;
-    const size_t payload = d.size - kDumpHeader - 1;
+    const size_t header = bank ? size_t(kDumpHeader) : kSingleHeader;
+    const size_t payload = d.size - header - 1;
     const bool missingFirstNibble = !bank && payload == size_t(raw - 1);
-    const uint8_t* body = f.data() + at + kDumpHeader;
+    const uint8_t* body = f.data() + at + header;
     for (int i = 0; i < count; ++i) {
         FilePatch p;
         p.kind = preset ? PatchKind::Preset : PatchKind::Program;
         p.slot = bank ? i : 0;
         const uint8_t* record = body + size_t(i) * size_t(raw);
         if (missingFirstNibble) {
+            // Compatibility with older six-byte-header single dumps that really omit the first nibble.
             std::vector<uint8_t> nibbles;
             nibbles.reserve(static_cast<size_t>(raw));
             nibbles.push_back(0);
@@ -233,16 +251,16 @@ std::vector<Dump> readPatchFile(const std::vector<uint8_t>& file, const std::str
     return dumps;
 }
 
-std::vector<uint8_t> singleDump(const FilePatch& p, uint8_t arg) {
+std::vector<uint8_t> singleDump(const FilePatch& p, uint8_t /*arg*/) {
     const auto type = p.kind == PatchKind::Program ? DumpType::ProgramSingle : DumpType::PresetSingle;
     const uint8_t t = uint8_t(type);
     const size_t expected = p.kind == PatchKind::Program ? size_t(kProgDec) : size_t(kPresetDec);
     if (p.data.size() != expected) return {};
-    std::vector<uint8_t> out{0xF0, kManuEnsoniq, kDevTs, 0x00, 0x00, t, arg};
-    auto body = encodeNibbles(p.data.data(), p.data.size());
-    // DECISION A151: the TS sends a single program's nibbles with the first one left off (the 7th header byte is 00).
-    // Use the same framing for a single preset, whose message type is 05 in the official TS MIDI SysEx spec v2.0.
-    body.erase(body.begin());
+
+    // A single-patch packet has only the six-byte common header. Unlike a bank packet, it has no
+    // BankSet argument byte: the complete nibblized record starts immediately after message type.
+    std::vector<uint8_t> out{0xF0, kManuEnsoniq, kDevTs, 0x00, 0x00, t};
+    const auto body = encodeNibbles(p.data.data(), p.data.size());
     out.insert(out.end(), body.begin(), body.end());
     out.push_back(0xF7);
     return out;
