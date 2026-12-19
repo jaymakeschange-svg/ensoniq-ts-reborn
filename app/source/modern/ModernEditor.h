@@ -11,6 +11,7 @@
 
 #include <deque>
 #include <memory>
+#include <vector>
 
 #include "ModernLook.h"
 #include "NameScanner.h"
