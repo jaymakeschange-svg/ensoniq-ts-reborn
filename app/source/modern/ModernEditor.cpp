@@ -1385,6 +1385,10 @@ void ModernEditor::flush() {
 }
 
 void ModernEditor::load(int index) {
+    if (fileLoadStage_ != FileLoadStage::Idle) {
+        content_->patches.setStatus("The TS is still loading the previous patch. Please wait for that transfer to finish.", true);
+        return;
+    }
     if (index < 0 || index >= lib_.size()) return;
     current_ = index;
     shownPending_ = index;
@@ -1403,8 +1407,6 @@ void ModernEditor::load(int index) {
             } else {
                 // A file patch is auditioned in the TS edit buffer. Prepare the receiver and return the TS
                 // to its sound/preset page automatically; the user never has to navigate MIDI Control or press EXIT.
-                steps_.clear();
-                pending_.clear();
                 auditionedFile_ = index;
                 auditionedProgramSeq_ = snap_.programSeq;
                 fileLoadBytes_ = std::move(bytes);
@@ -1426,7 +1428,6 @@ void ModernEditor::load(int index) {
         auditionedFile_ = -1;
         fileLoadStage_ = FileLoadStage::Idle;
         fileLoadBytes_.clear();
-        steps_.clear();
         if (engine_ != nullptr && !previewing_) {
             const int ch = snap_.selectLen > 0 ? (snap_.select[0] & 0x0F) : 0;
             proc_.receiveLongMidi(Library::selectBytes(e, ch));
@@ -1469,8 +1470,9 @@ void ModernEditor::advanceFileLoad() {
             return;
 
         case FileLoadStage::EnableSysEx:
-            // MIDI Control has three sub-pages. This sequence is covered by engine_midi_out_whole_messages:
-            // MIDI Control x3, Soft1 to select SYS-EX, then Up changes OFF to ON.
+            // Start on the correct Play mode, then use the firmware-checked MIDI Control x3 / Soft1 path.
+            // The final Soft1 selects SYS-EX; Up is used only when its displayed value is not already ON.
+            queueButtonClick(fileLoadPreset_ ? Button::Presets : Button::Sounds);
             queueButtonClick(Button::MidiControl);
             queueButtonClick(Button::MidiControl);
             queueButtonClick(Button::MidiControl);
