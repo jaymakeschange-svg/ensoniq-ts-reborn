@@ -49,6 +49,19 @@ juce::String underlined(const ens::ts::PanelState& s) {
     return {};
 }
 
+void checkSysExPageRecognition() {
+    check(tsm::sysExModeFromDisplay("MIDI:SYSEX OLD") == tsm::SysExMode::Old,
+          "recognises the panel label MIDI:SYSEX OLD");
+    check(tsm::sysExModeFromDisplay("SYS-EX=OFF") == tsm::SysExMode::Off,
+          "recognises SYS-EX=OFF");
+    check(tsm::sysExModeFromDisplay("SYS-EX=ON") == tsm::SysExMode::On,
+          "recognises SYS-EX=ON");
+    check(tsm::sysExModeFromDisplay("MIDI:SYSEX OLD DEVICE-ID=01 SEND-PARAMS=ON") == tsm::SysExMode::Old,
+          "does not confuse SEND-PARAMS=ON with the SYS-EX value");
+    check(tsm::sysExModeFromDisplay("BASE-CHAN=01 MODE=POLY") == tsm::SysExMode::Unknown,
+          "does not mistake another MIDI Control page for SYS-EX");
+}
+
 void checkPatchFileRoundTrips() {
     tsm::FilePatch program;
     program.kind = tsm::PatchKind::Program;
@@ -112,11 +125,13 @@ void write(juce::Component& c, const juce::File& file) {
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--patch-check") {
         checkPatchFileRoundTrips();
+        checkSysExPageRecognition();
         std::printf("%s: %d failure%s\n", failures == 0 ? "PASS" : "FAIL",
                     failures, failures == 1 ? "" : "s");
         return failures == 0 ? 0 : 1;
     }
     checkPatchFileRoundTrips();
+    checkSysExPageRecognition();
     if (argc < 2) {
         std::printf("usage: TSRebornModern_Check <ROM folder> [output folder]\n");
         return 2;
