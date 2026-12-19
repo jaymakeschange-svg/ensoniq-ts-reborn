@@ -213,11 +213,12 @@ std::vector<Dump> readPatchFile(const std::vector<uint8_t>& file, const std::str
 std::vector<uint8_t> singleDump(const FilePatch& p, uint8_t arg) {
     const auto type = p.kind == PatchKind::Program ? DumpType::ProgramSingle : DumpType::PresetSingle;
     const uint8_t t = uint8_t(type);
-    if (t >= 0xF0 || p.data.empty()) return {};  // a single preset's type byte is not settled yet (A151)
+    const size_t expected = p.kind == PatchKind::Program ? size_t(kProgDec) : size_t(kPresetDec);
+    if (p.data.size() != expected) return {};
     std::vector<uint8_t> out{0xF0, kManuEnsoniq, kDevTs, 0x00, 0x00, t, arg};
     auto body = encodeNibbles(p.data.data(), p.data.size());
-    // DECISION A151: the TS sends the record's nibbles with the first one left off, so a 616-byte record goes out as
-    // 1,231 bytes and the whole message is 1,239. Built the same way, byte for byte as the firmware's own dump.
+    // DECISION A151: the TS sends a single program's nibbles with the first one left off (the 7th header byte is 00).
+    // Use the same framing for a single preset, whose message type is 05 in the official TS MIDI SysEx spec v2.0.
     body.erase(body.begin());
     out.insert(out.end(), body.begin(), body.end());
     out.push_back(0xF7);
