@@ -12,17 +12,28 @@ bool isTsHeader(const std::vector<uint8_t>& f, size_t at, size_t size) {
     return size >= 8 && f[at] == 0xF0 && f[at + 1] == kManuEnsoniq && f[at + 2] == kDevTs;
 }
 
-// DECISION A150: a dump is told apart by its length, which the data fixes, and not by the type byte: only the
-// program bank's byte (0x04) was read from a real file. The byte seen is kept in `arg`/`type` so the firmware
-// probe (A151) can confirm the rest without changing the readers.
+// DECISION A150/A151: the type byte is part of the six-byte TS header. Banks are 04/06 and single programs/presets
+// are 03/05. A single dump omits the first nibble of its record; the firmware's first nibble is zero.
 DumpType classify(const std::vector<uint8_t>& f, size_t at, size_t size, uint8_t& arg) {
     arg = size >= 7 ? f[at + 6] : 0;
-    const size_t payload = size - kDumpHeader - 1;  // between the header and F7
+    const size_t payload = size - kDumpHeader - 1;  // between the seven-byte single/bank prefix and F7
     if (size <= 16) return DumpType::Command;
+    const uint8_t type = size > 5 ? f[at + 5] : 0xFF;
+    if (type == uint8_t(DumpType::ProgramBank) && payload == size_t(kBankSlots) * kProgRaw)
+        return DumpType::ProgramBank;
+    if (type == uint8_t(DumpType::PresetBank) && payload == size_t(kBankSlots) * kPresetRaw)
+        return DumpType::PresetBank;
+    if (type == uint8_t(DumpType::ProgramSingle) &&
+        (payload == size_t(kProgRaw - 1) || payload == size_t(kProgRaw)))
+        return DumpType::ProgramSingle;
+    if (type == uint8_t(DumpType::PresetSingle) &&
+        (payload == size_t(kPresetRaw - 1) || payload == size_t(kPresetRaw)))
+        return DumpType::PresetSingle;
+    // Keep length-based recognition for older/librarian files whose type byte is nonstandard.
     if (payload == size_t(kBankSlots) * kProgRaw) return DumpType::ProgramBank;
     if (payload == size_t(kBankSlots) * kPresetRaw) return DumpType::PresetBank;
-    if (payload == size_t(kProgRaw)) return DumpType::ProgramSingle;
-    if (payload == size_t(kPresetRaw)) return DumpType::PresetSingle;
+    if (payload == size_t(kProgRaw) || payload == size_t(kProgRaw - 1)) return DumpType::ProgramSingle;
+    if (payload == size_t(kPresetRaw) || payload == size_t(kPresetRaw - 1)) return DumpType::PresetSingle;
     return DumpType::Sequence;
 }
 
@@ -31,12 +42,23 @@ void cutPatches(const std::vector<uint8_t>& f, size_t at, Dump& d) {
     const int raw = preset ? kPresetRaw : kProgRaw;
     const bool bank = d.type == DumpType::ProgramBank || d.type == DumpType::PresetBank;
     const int count = bank ? kBankSlots : 1;
+    const size_t payload = d.size - kDumpHeader - 1;
+    const bool missingFirstNibble = !bank && payload == size_t(raw - 1);
     const uint8_t* body = f.data() + at + kDumpHeader;
     for (int i = 0; i < count; ++i) {
         FilePatch p;
         p.kind = preset ? PatchKind::Preset : PatchKind::Program;
         p.slot = bank ? i : 0;
-        p.data = decodeNibbles(body + size_t(i) * size_t(raw), size_t(raw));
+        const uint8_t* record = body + size_t(i) * size_t(raw);
+        if (missingFirstNibble) {
+            std::vector<uint8_t> nibbles;
+            nibbles.reserve(static_cast<size_t>(raw));
+            nibbles.push_back(0);
+            nibbles.insert(nibbles.end(), record, record + raw - 1);
+            p.data = decodeNibbles(nibbles.data(), nibbles.size());
+        } else {
+            p.data = decodeNibbles(record, static_cast<size_t>(raw));
+        }
         p.rawName = recordName(p.data);
         p.name = trimName(p.rawName);
         p.hash = fnv1a(p.data.data(), p.data.size());
