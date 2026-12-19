@@ -10,6 +10,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <array>
+#include <cctype>
+#include <string>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -25,6 +27,30 @@ class TsProcessor;
 class PanelEditor;
 
 namespace tsm {
+
+// The third MIDI Control page may display either the abbreviated field name (SYS-EX) or the
+// panel-style label (MIDI:SYSEX). Keep the value parser tolerant of both renderings.
+enum class SysExMode { Unknown, Off, On, Old };
+
+inline SysExMode sysExModeFromDisplay(const juce::String& display) {
+    const auto upper = display.toUpperCase();
+    int at = upper.indexOf("SYS-EX");
+    int labelLength = 6;
+    if (at < 0) {
+        at = upper.indexOf("SYSEX");
+        labelLength = 5;
+    }
+    if (at < 0) return SysExMode::Unknown;
+
+    auto value = upper.substring(at + labelLength).trimStart();
+    while (value.startsWithChar('=') || value.startsWithChar(':'))
+        value = value.substring(1).trimStart();
+
+    if (value.startsWith("OFF")) return SysExMode::Off;
+    if (value.startsWith("ON")) return SysExMode::On;
+    if (value.startsWith("OLD")) return SysExMode::Old;
+    return SysExMode::Unknown;
+}
 
 class ModernEditor : public juce::AudioProcessorEditor,
                      public juce::FileDragAndDropTarget,
@@ -89,6 +115,8 @@ private:
     void queueButtonClick(ens::ts::Button b);
     void advanceFileLoad();
     void failFileLoad(const juce::String& reason);
+    void prepareDataEntryForSysExNavigation();
+    void restoreDataEntryAfterSysExNavigation(bool force = false);
 
     TsProcessor& proc_;
     ModernLook look_;
@@ -111,6 +139,8 @@ private:
     juce::String fileLoadName_;
     bool fileLoadPreset_ = false;
     int fileLoadUpAttempts_ = 0, fileLoadWaitTicks_ = 0;
+    bool fileLoadDataEntryAdjusted_ = false, fileLoadDataEntryRestorePending_ = false;
+    float fileLoadSavedDataEntry_ = 0.0f;
     juce::uint32 fileLoadDeadline_ = 0, fileLoadEarliestCheck_ = 0;
     juce::uint32 pendingUntil_ = 0;
     int ticks_ = 0;
