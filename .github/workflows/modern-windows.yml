@@ -4,7 +4,7 @@
 name: TS Reborn Modern (Windows)
 on:
   push:
-    branches: [modern-panel]
+    branches: [modern-panel, fix/modern-patch-audition]
   workflow_dispatch:
 jobs:
   windows:
