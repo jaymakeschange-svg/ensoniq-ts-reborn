@@ -52,6 +52,11 @@ inline SysExMode sysExModeFromDisplay(const juce::String& display) {
     return SysExMode::Unknown;
 }
 
+inline ens::ts::Button sysExAdjustmentButton(SysExMode mode) {
+    // The TS manual lists the parameter range OFF, ON, OLD: Up moves forward, Down moves back.
+    return mode == SysExMode::Old ? ens::ts::Button::Down : ens::ts::Button::Up;
+}
+
 class ModernEditor : public juce::AudioProcessorEditor,
                      public juce::FileDragAndDropTarget,
                      private juce::Timer,
@@ -138,7 +143,7 @@ private:
     std::vector<uint8_t> fileLoadBytes_;
     juce::String fileLoadName_;
     bool fileLoadPreset_ = false;
-    int fileLoadUpAttempts_ = 0, fileLoadWaitTicks_ = 0;
+    int fileLoadSettingAttempts_ = 0, fileLoadWaitTicks_ = 0;
     bool fileLoadDataEntryAdjusted_ = false, fileLoadDataEntryRestorePending_ = false;
     float fileLoadSavedDataEntry_ = 0.0f;
     juce::uint32 fileLoadDeadline_ = 0, fileLoadEarliestCheck_ = 0;
