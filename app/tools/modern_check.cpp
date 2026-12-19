@@ -53,7 +53,7 @@ void checkPatchFileRoundTrips() {
     tsm::FilePatch program;
     program.kind = tsm::PatchKind::Program;
     program.data.assign(tsm::kProgDec, 0);
-    program.data[0] = 0xA7;  // non-zero high nibble: catches the old zero-nibble substitution bug
+    program.data[0] = 0x67;  // non-zero high nibble, still a valid 7-bit program parameter
     program.data[tsm::kNameOff] = 'T';
     program.data[tsm::kNameOff + 1] = 'E';
     program.data[tsm::kNameOff + 2] = 'S';
@@ -61,7 +61,7 @@ void checkPatchFileRoundTrips() {
     const auto programBytes = tsm::singleDump(program, 0);
     check(programBytes.size() == size_t(tsm::kSingleDumpHeader + tsm::kProgRaw + 1) &&
               programBytes[5] == uint8_t(tsm::DumpType::ProgramSingle) &&
-              programBytes[tsm::kSingleDumpHeader] == 0x0A && programBytes[tsm::kSingleDumpHeader + 1] == 0x07,
+              programBytes[tsm::kSingleDumpHeader] == 0x06 && programBytes[tsm::kSingleDumpHeader + 1] == 0x07,
           "single program uses the six-byte TS header and preserves its first data nibble");
     const auto programRead = tsm::readSysex(programBytes);
     check(programRead.size() == 1 && programRead[0].type == tsm::DumpType::ProgramSingle &&
