@@ -48,6 +48,45 @@ juce::String underlined(const ens::ts::PanelState& s) {
     return {};
 }
 
+void checkPatchFileRoundTrips() {
+    tsm::FilePatch program;
+    program.kind = tsm::PatchKind::Program;
+    program.data.assign(tsm::kProgDec, 0);
+    program.data[tsm::kNameOff] = 'T';
+    program.data[tsm::kNameOff + 1] = 'E';
+    program.data[tsm::kNameOff + 2] = 'S';
+    program.data[tsm::kNameOff + 3] = 'T';
+    const auto programBytes = tsm::singleDump(program, 0);
+    const auto programRead = tsm::readSysex(programBytes);
+    check(programRead.size() == 1 && programRead[0].type == tsm::DumpType::ProgramSingle &&
+              programRead[0].patches.size() == 1 && programRead[0].patches[0].data == program.data,
+          "single program dump encodes and reads back the edit-buffer record");
+
+    tsm::FilePatch preset;
+    preset.kind = tsm::PatchKind::Preset;
+    preset.data.assign(tsm::kPresetDec, 0);
+    preset.data[tsm::kNameOff] = 'P';
+    preset.data[tsm::kNameOff + 1] = 'S';
+    preset.data[tsm::kNameOff + 2] = 'T';
+    const auto presetBytes = tsm::singleDump(preset, 0);
+    const auto presetRead = tsm::readSysex(presetBytes);
+    check(presetRead.size() == 1 && presetRead[0].type == tsm::DumpType::PresetSingle &&
+              presetRead[0].patches.size() == 1 && presetRead[0].patches[0].data == preset.data,
+          "single preset type 05 encodes and reads back the edit-buffer record");
+
+    const auto programBankBytes = tsm::bankDump(std::vector<tsm::FilePatch>{program}, tsm::PatchKind::Program, 0);
+    const auto programBankRead = tsm::readSysex(programBankBytes);
+    check(programBankRead.size() == 1 && programBankRead[0].type == tsm::DumpType::ProgramBank &&
+              programBankRead[0].patches.size() == tsm::kBankSlots,
+          "program BankSet type 04 is still readable");
+
+    const auto presetBankBytes = tsm::bankDump(std::vector<tsm::FilePatch>{preset}, tsm::PatchKind::Preset, 0);
+    const auto presetBankRead = tsm::readSysex(presetBankBytes);
+    check(presetBankRead.size() == 1 && presetBankRead[0].type == tsm::DumpType::PresetBank &&
+              presetBankRead[0].patches.size() == tsm::kBankSlots,
+          "preset BankSet type 06 is readable");
+}
+
 void write(juce::Component& c, const juce::File& file) {
     const auto img = c.createComponentSnapshot(c.getLocalBounds(), true, 1.5f);
     file.deleteFile();
@@ -58,6 +97,7 @@ void write(juce::Component& c, const juce::File& file) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    checkPatchFileRoundTrips();
     if (argc < 2) {
         std::printf("usage: TSRebornModern_Check <ROM folder> [output folder]\n");
         return 2;
