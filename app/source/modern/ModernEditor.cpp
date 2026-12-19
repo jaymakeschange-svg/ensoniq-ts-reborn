@@ -1453,7 +1453,41 @@ void ModernEditor::failFileLoad(const juce::String& reason) {
     auditionedFile_ = -1;
     fileLoadStage_ = FileLoadStage::Idle;
     fileLoadBytes_.clear();
+    if (fileLoadDataEntryAdjusted_) {
+        if (sysExModeFromDisplay(panelText(snap_.panel)) != SysExMode::Unknown) {
+            queueButtonClick(fileLoadPreset_ ? Button::Presets : Button::Sounds);
+            fileLoadDataEntryRestorePending_ = true;
+        } else {
+            restoreDataEntryAfterSysExNavigation(true);
+        }
+    }
     content_->patches.setStatus("Could not load " + fileLoadName_ + ": " + reason, false);
+}
+
+void ModernEditor::prepareDataEntryForSysExNavigation() {
+    if (fileLoadDataEntryAdjusted_) return;
+    auto* parameter = proc_.params().getParameter("dataEntry");
+    if (parameter == nullptr) return;
+    const float current = parameter->getValue();
+    if (current > 0.001f) return;  // any non-zero raw value permits Up/Down
+    fileLoadSavedDataEntry_ = current;
+    fileLoadDataEntryAdjusted_ = true;
+    parameter->setValueNotifyingHost(0.5f);  // safe temporary midpoint, restored after leaving MIDI Control
+}
+
+void ModernEditor::restoreDataEntryAfterSysExNavigation(bool force) {
+    if (!fileLoadDataEntryAdjusted_) {
+        fileLoadDataEntryRestorePending_ = false;
+        return;
+    }
+    if (!force && sysExModeFromDisplay(panelText(snap_.panel)) != SysExMode::Unknown) {
+        fileLoadDataEntryRestorePending_ = true;
+        return;
+    }
+    if (auto* parameter = proc_.params().getParameter("dataEntry"))
+        parameter->setValueNotifyingHost(fileLoadSavedDataEntry_);
+    fileLoadDataEntryAdjusted_ = false;
+    fileLoadDataEntryRestorePending_ = false;
 }
 
 void ModernEditor::advanceFileLoad() {
@@ -1472,6 +1506,9 @@ void ModernEditor::advanceFileLoad() {
             return;
 
         case FileLoadStage::EnableSysEx:
+            // Up/Down do not change a selected value when the TS Data Entry input is at raw zero (T8).
+            // Temporarily move it off zero if the user left the knob at its minimum.
+            prepareDataEntryForSysExNavigation();
             // Start on the correct Play mode, then use the firmware-checked MIDI Control x3 / Soft1 path.
             // Button events are queued asynchronously: an empty editor queue does not mean the TS has acted yet.
             queueButtonClick(fileLoadPreset_ ? Button::Presets : Button::Sounds);
@@ -1484,11 +1521,12 @@ void ModernEditor::advanceFileLoad() {
             fileLoadEarliestCheck_ = now + 250;
             return;
 
-        case FileLoadStage::CheckSysEx:
+        case FileLoadStage::CheckSysEx: {
             // Wait for the emulated panel to catch up with events already accepted by Engine::post().
-            // Without this guard, a delayed OFF display can make a second Up undo the first one.
+            // The real panel can render this field as "SYS-EX=ON" or "MIDI:SYSEX ON".
             if (inputPending || now < fileLoadEarliestCheck_) return;
-            if (display.containsIgnoreCase("SYS-EX=ON")) {
+            const auto mode = sysExModeFromDisplay(display);
+            if (mode == SysExMode::On) {
                 queueButtonClick(fileLoadPreset_ ? Button::Presets : Button::Sounds);
                 fileLoadStage_ = FileLoadStage::ReturnToPlay;
                 fileLoadWaitTicks_ = 0;
@@ -1496,9 +1534,10 @@ void ModernEditor::advanceFileLoad() {
                 fileLoadDeadline_ = now + 5000;
                 return;
             }
-            if (display.containsIgnoreCase("SYS-EX=")) {
+            if (mode == SysExMode::Off || mode == SysExMode::Old) {
+                // Values cycle OFF -> ON -> OLD. From OLD, two Up presses are required to land on ON.
                 if (fileLoadUpAttempts_ >= 2) {
-                    failFileLoad("the TS did not accept SYS-EX=ON.");
+                    failFileLoad("the TS did not change its MIDI:SYSEX value to ON.");
                     return;
                 }
                 queueButtonClick(Button::Up);
@@ -1506,20 +1545,23 @@ void ModernEditor::advanceFileLoad() {
                 fileLoadEarliestCheck_ = now + 250;
                 return;
             }
-            if (++fileLoadWaitTicks_ > 90) failFileLoad("could not read the TS MIDI Control page.");
+            if (++fileLoadWaitTicks_ > 90)
+                failFileLoad("could not identify the MIDI:SYSEX value on the MIDI Control page.");
             return;
+        }
 
         case FileLoadStage::ReturnToPlay:
             if (inputPending || now < fileLoadEarliestCheck_) return;
             // Do not send the dump merely because the mode-button event was queued. Confirm the
             // actual panel left the MIDI Control SYS-EX page before transmitting the patch.
-            if (display.containsIgnoreCase("SYS-EX=")) {
+            if (sysExModeFromDisplay(display) != SysExMode::Unknown) {
                 if (now > fileLoadDeadline_)
                     failFileLoad("the TS stayed on the MIDI Control page after returning to Play.");
                 return;
             }
             // Require more than one settled panel tick so a just-posted mode event cannot race the dump.
             if (++fileLoadWaitTicks_ < 2) return;
+            restoreDataEntryAfterSysExNavigation();
             auditionedProgramSeq_ = snap_.programSeq;
             auditionedSelect_ = snap_.select;
             auditionedSelectLen_ = snap_.selectLen;
@@ -1698,6 +1740,10 @@ void ModernEditor::timerCallback() {
     const auto old = snap_;
     snap_ = engine_ != nullptr ? engine_->snapshot() : ens::app::Snapshot{};
     blinkOn_ = (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
+
+    if (fileLoadDataEntryRestorePending_ && steps_.empty() && pending_.empty() &&
+        sysExModeFromDisplay(panelText(snap_.panel)) == SysExMode::Unknown)
+        restoreDataEntryAfterSysExNavigation(true);
 
     advanceFileLoad();
 
