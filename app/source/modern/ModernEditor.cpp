@@ -1634,6 +1634,7 @@ void ModernEditor::refreshAll() {
 }
 
 void ModernEditor::engineChanged() {
+    restoreDataEntryAfterSysExNavigation(true);
     pending_.clear();
     steps_.clear();
     auditionedFile_ = -1;
@@ -1644,6 +1645,7 @@ void ModernEditor::engineChanged() {
 }
 
 void ModernEditor::modelChanged() {
+    restoreDataEntryAfterSysExNavigation(true);
     auditionedFile_ = -1;
     fileLoadStage_ = FileLoadStage::Idle;
     fileLoadBytes_.clear();
