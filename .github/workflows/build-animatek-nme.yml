@@ -1,0 +1,164 @@
+name: Animatek NME Windows x64 build
+
+on:
+  push:
+    branches:
+      - animatek-nme-windows-build
+    paths:
+      - .github/workflows/build-animatek-nme.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    name: Build Animatek NME 0.29.0 (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Check out build-host branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
+
+      - name: Check out Animatek source at pinned upstream commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: animatek/Animatek-NME
+          ref: b92e3e870631b9e19f1c7d6b973f7b35b3052e21
+          path: upstream
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify source revision and submodules
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'upstream'
+          $actual = (git -C $source rev-parse HEAD).Trim()
+          if ($actual -ne 'b92e3e870631b9e19f1c7d6b973f7b35b3052e21') {
+            throw "Unexpected Animatek source revision: $actual"
+          }
+          git -C $source submodule status --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule verification failed.' }
+          cmake --version
+          if ($LASTEXITCODE -ne 0) { throw 'CMake is unavailable.' }
+
+      - name: Configure Visual Studio 2022 x64 Release build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'upstream'
+          $build = Join-Path $env:GITHUB_WORKSPACE 'build-nme'
+          cmake -S $source -B $build -G 'Visual Studio 17 2022' -A x64 -DNME_BUILD_PLUGIN=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
+
+      - name: Compile standalone application
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build = Join-Path $env:GITHUB_WORKSPACE 'build-nme'
+          cmake --build $build --config Release --target AnimatekNME --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'AnimatekNME Release build failed.' }
+
+      - name: Verify executable, version and runtime linkage
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-nme\AnimatekNME_artefacts\Release\AnimatekNME.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw "Expected standalone executable was not produced: $exe"
+          }
+
+          $version = '0.29.0'
+          $productVersion = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+          Write-Host "Executable ProductVersion: $productVersion"
+          if (-not $productVersion.StartsWith($version)) {
+            throw "Executable version '$productVersion' does not match source version '$version'."
+          }
+
+          $vswhere = Join-Path \${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw 'Visual Studio vswhere.exe was not found.' }
+          $vsPath = (& $vswhere -latest -products '*' -property installationPath).Trim()
+          if (-not $vsPath) { throw 'Visual Studio 2022 installation was not found.' }
+          $msvcRoot = Join-Path $vsPath 'VC\Tools\MSVC'
+          $dumpbin = Get-ChildItem -Path $msvcRoot -Filter dumpbin.exe -Recurse |
+            Where-Object { $_.FullName -match '\\Hostx64\\x64\\dumpbin\.exe$' } |
+            Select-Object -First 1
+          if (-not $dumpbin) { throw 'The x64 Visual C++ dumpbin tool was not found.' }
+          $dependencies = (& $dumpbin.FullName /nologo /dependents $exe 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect executable dependencies.' }
+          Write-Host $dependencies
+          if ($dependencies -match '(?i)\b(VCRUNTIME\d*|MSVCP\d*|MSVCR\d*)\.DLL\b') {
+            throw 'Unexpected dynamic Visual C++ runtime dependency; expected the statically linked Release runtime.'
+          }
+          Write-Host 'No dynamic MSVC runtime DLL dependency detected.'
+
+      - name: Smoke-test application launch
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-nme\AnimatekNME_artefacts\Release\AnimatekNME.exe'
+          $process = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 8
+          $process.Refresh()
+          if ($process.HasExited) {
+            throw "AnimatekNME exited during the launch smoke test (exit code $($process.ExitCode))."
+          }
+          Write-Host "AnimatekNME remained running after launch (PID $($process.Id))."
+          Stop-Process -Id $process.Id -Force
+          Wait-Process -Id $process.Id -Timeout 10 -ErrorAction SilentlyContinue
+
+      - name: Stage portable Windows package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:GITHUB_WORKSPACE
+          $source = Join-Path $root 'upstream'
+          $exe = Join-Path $root 'build-nme\AnimatekNME_artefacts\Release\AnimatekNME.exe'
+          $stage = Join-Path $root 'stage'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'AnimatekNME.exe')
+          Copy-Item -LiteralPath (Join-Path $source 'packaging\README-windows.txt') -Destination (Join-Path $stage 'README.txt')
+          Copy-Item -LiteralPath (Join-Path $source 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
+          @"
+          Animatek NME Windows x64 standalone build
+          Version: 0.29.0
+          Source repository: https://github.com/animatek/Animatek-NME
+          Source commit: b92e3e870631b9e19f1c7d6b973f7b35b3052e21
+          JUCE submodule: 6dd608c9716454de47f88052479b9843de174d7f
+          CLAP JUCE extensions submodule: e1f67893cc409a40c1154fa2e78c97046da24ce0
+          Build: Visual Studio 2022, x64, Release
+          Target: AnimatekNME (standalone)
+          MSVC runtime: statically linked
+          VST3/CLAP plugin targets: not built
+          Launch smoke test: passed
+          Runtime dependency inspection: no dynamic MSVC runtime DLLs
+          "@ | Set-Content -LiteralPath (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
+
+      - name: Create and integrity-test ZIP
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:GITHUB_WORKSPACE
+          $stage = Join-Path $root 'stage'
+          $zip = Join-Path $root 'AnimatekNME-0.29.0-windows-x64.zip'
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
+
+          $expanded = Join-Path $root 'zip-verification'
+          if (Test-Path $expanded) { Remove-Item $expanded -Recurse -Force }
+          Expand-Archive -LiteralPath $zip -DestinationPath $expanded
+          $originalHash = (Get-FileHash -LiteralPath (Join-Path $stage 'AnimatekNME.exe') -Algorithm SHA256).Hash
+          $zippedHash = (Get-FileHash -LiteralPath (Join-Path $expanded 'AnimatekNME.exe') -Algorithm SHA256).Hash
+          if ($originalHash -ne $zippedHash) { throw 'ZIP verification failed: executable hash changed.' }
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          "$zipHash  $(Split-Path -Leaf $zip)" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+          Write-Host "ZIP SHA-256: $zipHash"
+          Write-Host "ZIP size: $((Get-Item $zip).Length) bytes"
+
+      - name: Upload downloadable ZIP and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnimatekNME-0.29.0-windows-x64
+          path: |
+            AnimatekNME-0.29.0-windows-x64.zip
+            AnimatekNME-0.29.0-windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
