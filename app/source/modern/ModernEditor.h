@@ -9,6 +9,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -102,6 +103,8 @@ private:
     // File patches live in the TS edit buffer rather than one of its numbered ROM/RAM slots.
     int auditionedFile_ = -1;
     uint32_t auditionedProgramSeq_ = 0;
+    std::array<uint8_t, 8> auditionedSelect_{};
+    uint8_t auditionedSelectLen_ = 0;
     enum class FileLoadStage { Idle, EnableSysEx, CheckSysEx, ReturnToPlay, WaitForEdit, WaitForExit };
     FileLoadStage fileLoadStage_ = FileLoadStage::Idle;
     std::vector<uint8_t> fileLoadBytes_;
