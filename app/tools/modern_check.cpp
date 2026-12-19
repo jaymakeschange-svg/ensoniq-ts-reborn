@@ -7,6 +7,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <cstdlib>
+#include <string>
 
 #include "../source/AppSettings.h"
 #include "../source/Processor.h"
@@ -97,6 +98,12 @@ void write(juce::Component& c, const juce::File& file) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--patch-check") {
+        checkPatchFileRoundTrips();
+        std::printf("%s: %d failure%s\n", failures == 0 ? "PASS" : "FAIL",
+                    failures, failures == 1 ? "" : "s");
+        return failures == 0 ? 0 : 1;
+    }
     checkPatchFileRoundTrips();
     if (argc < 2) {
         std::printf("usage: TSRebornModern_Check <ROM folder> [output folder]\n");
