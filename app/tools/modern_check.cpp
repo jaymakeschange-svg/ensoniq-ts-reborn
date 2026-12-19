@@ -65,9 +65,9 @@ void checkPatchFileRoundTrips() {
     tsm::FilePatch preset;
     preset.kind = tsm::PatchKind::Preset;
     preset.data.assign(tsm::kPresetDec, 0);
-    preset.data[tsm::kNameOff] = 'P';
-    preset.data[tsm::kNameOff + 1] = 'S';
-    preset.data[tsm::kNameOff + 2] = 'T';
+    preset.data[tsm::kPresetNameOff] = 'P';
+    preset.data[tsm::kPresetNameOff + 1] = 'S';
+    preset.data[tsm::kPresetNameOff + 2] = 'T';
     const auto presetBytes = tsm::singleDump(preset, 0);
     const auto presetRead = tsm::readSysex(presetBytes);
     check(presetRead.size() == 1 && presetRead[0].type == tsm::DumpType::PresetSingle &&
