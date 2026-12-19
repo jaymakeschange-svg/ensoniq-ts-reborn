@@ -1450,8 +1450,6 @@ void ModernEditor::failFileLoad(const juce::String& reason) {
     auditionedFile_ = -1;
     fileLoadStage_ = FileLoadStage::Idle;
     fileLoadBytes_.clear();
-    steps_.clear();
-    pending_.clear();
     content_->patches.setStatus("Could not load " + fileLoadName_ + ": " + reason, false);
 }
 
