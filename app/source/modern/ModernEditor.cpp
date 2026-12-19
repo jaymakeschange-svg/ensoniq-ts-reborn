@@ -1473,7 +1473,7 @@ void ModernEditor::advanceFileLoad() {
 
         case FileLoadStage::EnableSysEx:
             // Start on the correct Play mode, then use the firmware-checked MIDI Control x3 / Soft1 path.
-            // The final Soft1 selects SYS-EX; Up is used only when its displayed value is not already ON.
+            // Button events are queued asynchronously: an empty editor queue does not mean the TS has acted yet.
             queueButtonClick(fileLoadPreset_ ? Button::Presets : Button::Sounds);
             queueButtonClick(Button::MidiControl);
             queueButtonClick(Button::MidiControl);
@@ -1481,14 +1481,19 @@ void ModernEditor::advanceFileLoad() {
             queueButtonClick(Button::Soft1);
             fileLoadStage_ = FileLoadStage::CheckSysEx;
             fileLoadWaitTicks_ = 0;
+            fileLoadEarliestCheck_ = now + 250;
             return;
 
         case FileLoadStage::CheckSysEx:
-            if (inputPending) return;
+            // Wait for the emulated panel to catch up with events already accepted by Engine::post().
+            // Without this guard, a delayed OFF display can make a second Up undo the first one.
+            if (inputPending || now < fileLoadEarliestCheck_) return;
             if (display.containsIgnoreCase("SYS-EX=ON")) {
                 queueButtonClick(fileLoadPreset_ ? Button::Presets : Button::Sounds);
                 fileLoadStage_ = FileLoadStage::ReturnToPlay;
                 fileLoadWaitTicks_ = 0;
+                fileLoadEarliestCheck_ = now + 250;
+                fileLoadDeadline_ = now + 5000;
                 return;
             }
             if (display.containsIgnoreCase("SYS-EX=")) {
@@ -1498,13 +1503,23 @@ void ModernEditor::advanceFileLoad() {
                 }
                 queueButtonClick(Button::Up);
                 ++fileLoadUpAttempts_;
+                fileLoadEarliestCheck_ = now + 250;
                 return;
             }
             if (++fileLoadWaitTicks_ > 90) failFileLoad("could not read the TS MIDI Control page.");
             return;
 
         case FileLoadStage::ReturnToPlay:
-            if (inputPending) return;
+            if (inputPending || now < fileLoadEarliestCheck_) return;
+            // Do not send the dump merely because the mode-button event was queued. Confirm the
+            // actual panel left the MIDI Control SYS-EX page before transmitting the patch.
+            if (display.containsIgnoreCase("SYS-EX=")) {
+                if (now > fileLoadDeadline_)
+                    failFileLoad("the TS stayed on the MIDI Control page after returning to Play.");
+                return;
+            }
+            // Require more than one settled panel tick so a just-posted mode event cannot race the dump.
+            if (++fileLoadWaitTicks_ < 2) return;
             auditionedProgramSeq_ = snap_.programSeq;
             auditionedSelect_ = snap_.select;
             auditionedSelectLen_ = snap_.selectLen;
